@@ -1,0 +1,6 @@
+{
+  "name": "PHONIX",
+  "description": "PHONIX — Third-person 3D open-world supernatural action game prototype.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
