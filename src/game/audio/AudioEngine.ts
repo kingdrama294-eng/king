@@ -1057,10 +1057,16 @@ export class AudioEngine {
       | 'turn_boost'
       | 'challenge_win'
       | 'event_clear'
-      | 'thunder',
+      | 'thunder'
+      | 'heartbeat',
   ): void {
     if (this.muted || !this.isRunning() || !this.ctx || !this.buses) return;
-    if (this.timeFrozenSound && kind !== 'clock_tick' && kind !== 'freeze_snap') {
+    if (
+      this.timeFrozenSound &&
+      kind !== 'clock_tick' &&
+      kind !== 'freeze_snap' &&
+      kind !== 'heartbeat'
+    ) {
       return;
     }
 
@@ -1081,6 +1087,25 @@ export class AudioEngine {
       g.connect(this.clockTickGain);
       osc.start(now);
       osc.stop(now + 0.045);
+      return;
+    }
+
+    if (kind === 'heartbeat') {
+      // Soft double-thump lub-dub pulse for the frozen Sync duel
+      for (let i = 0; i < 2; i++) {
+        const start = now + i * 0.2;
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(i === 0 ? 74 : 62, start);
+        osc.frequency.exponentialRampToValueAtTime(34, start + 0.14);
+        g.gain.setValueAtTime(i === 0 ? 0.34 : 0.22, start);
+        g.gain.exponentialRampToValueAtTime(0.001, start + 0.18);
+        osc.connect(g);
+        g.connect(targetEffects);
+        osc.start(start);
+        osc.stop(start + 0.2);
+      }
       return;
     }
 
@@ -1529,7 +1554,294 @@ export class AudioEngine {
     }
   }
 
+  // -------------------------------------------------------------------------
+  // Sungaze Procedural Audio (Zero external files needed, clean cleanup)
+  // -------------------------------------------------------------------------
+  private sungazeChargeOsc: OscillatorNode | null = null;
+  private sungazeChargeOsc2: OscillatorNode | null = null;
+  private sungazeChargeGain: GainNode | null = null;
+  private sungazeBeamNoise: AudioBufferSourceNode | null = null;
+  private sungazeBeamOsc: OscillatorNode | null = null;
+  private sungazeBeamGain: GainNode | null = null;
+  private sungazeBeamFilter: BiquadFilterNode | null = null;
+  private sungazeNoiseBuffer: AudioBuffer | null = null;
+
+  private ensureSungazeNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.sungazeNoiseBuffer) return this.sungazeNoiseBuffer;
+    const len = Math.floor(ctx.sampleRate * 1.2);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    this.sungazeNoiseBuffer = buf;
+    return buf;
+  }
+
+  public playSungazePinpoint(): void {
+    if (this.muted || !this.isRunning() || !this.ctx || !this.buses) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const target = this.buses.effects;
+
+    // Sharp laser crackle
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(1650, now);
+    osc.frequency.exponentialRampToValueAtTime(240, now + 0.14);
+    g.gain.setValueAtTime(0.24, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    osc.connect(g);
+    g.connect(target);
+    osc.start(now);
+    osc.stop(now + 0.18);
+
+    const n = ctx.createBufferSource();
+    n.buffer = this.ensureSungazeNoiseBuffer(ctx);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(3400, now);
+    bp.Q.setValueAtTime(2.2, now);
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.22, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+    n.connect(bp);
+    bp.connect(ng);
+    ng.connect(target);
+    n.start(now);
+    n.stop(now + 0.13);
+  }
+
+  public updateSungazeChargeHum(progress01: number): void {
+    if (this.muted || !this.isRunning() || !this.ctx || !this.buses) {
+      this.stopSungazeChargeHum();
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const p = clamp01(progress01);
+
+    if (!this.sungazeChargeOsc || !this.sungazeChargeOsc2 || !this.sungazeChargeGain) {
+      const osc = ctx.createOscillator();
+      const osc2 = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc2.type = 'triangle';
+      osc.frequency.setValueAtTime(120, now);
+      osc2.frequency.setValueAtTime(240, now);
+      g.gain.setValueAtTime(0.001, now);
+      osc.connect(g);
+      osc2.connect(g);
+      g.connect(this.buses.effects);
+      osc.start(now);
+      osc2.start(now);
+      this.sungazeChargeOsc = osc;
+      this.sungazeChargeOsc2 = osc2;
+      this.sungazeChargeGain = g;
+    }
+
+    this.sungazeChargeOsc.frequency.setTargetAtTime(135 + p * 540, now, 0.04);
+    this.sungazeChargeOsc2.frequency.setTargetAtTime(270 + p * 810, now, 0.04);
+    this.sungazeChargeGain.gain.setTargetAtTime(0.06 + p * 0.2, now, 0.04);
+  }
+
+  public stopSungazeChargeHum(): void {
+    if (this.sungazeChargeOsc) {
+      try {
+        this.sungazeChargeOsc.stop();
+        this.sungazeChargeOsc.disconnect();
+      } catch {
+        // Ignore
+      }
+      this.sungazeChargeOsc = null;
+    }
+    if (this.sungazeChargeOsc2) {
+      try {
+        this.sungazeChargeOsc2.stop();
+        this.sungazeChargeOsc2.disconnect();
+      } catch {
+        // Ignore
+      }
+      this.sungazeChargeOsc2 = null;
+    }
+    if (this.sungazeChargeGain) {
+      try {
+        this.sungazeChargeGain.disconnect();
+      } catch {
+        // Ignore
+      }
+      this.sungazeChargeGain = null;
+    }
+  }
+
+  public updateSungazeBeamLoop(active: boolean, intensity01 = 1): void {
+    if (!active || this.muted || !this.isRunning() || !this.ctx || !this.buses) {
+      this.stopSungazeBeamLoop();
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const k = clamp01(intensity01);
+
+    if (!this.sungazeBeamNoise || !this.sungazeBeamOsc || !this.sungazeBeamGain || !this.sungazeBeamFilter) {
+      const noise = ctx.createBufferSource();
+      noise.buffer = this.ensureSungazeNoiseBuffer(ctx);
+      noise.loop = true;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(620, now);
+      filter.Q.setValueAtTime(0.85, now);
+
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(92, now);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.001, now);
+
+      noise.connect(filter);
+      filter.connect(gain);
+      osc.connect(gain);
+      gain.connect(this.buses.effects);
+
+      noise.start(now);
+      osc.start(now);
+      this.sungazeBeamNoise = noise;
+      this.sungazeBeamOsc = osc;
+      this.sungazeBeamFilter = filter;
+      this.sungazeBeamGain = gain;
+    }
+
+    this.sungazeBeamFilter.frequency.setTargetAtTime(520 + k * 540, now, 0.05);
+    this.sungazeBeamOsc.frequency.setTargetAtTime(84 + k * 52, now, 0.05);
+    this.sungazeBeamGain.gain.setTargetAtTime(0.16 + k * 0.14, now, 0.04);
+  }
+
+  public stopSungazeBeamLoop(): void {
+    if (this.sungazeBeamNoise) {
+      try {
+        this.sungazeBeamNoise.stop();
+        this.sungazeBeamNoise.disconnect();
+      } catch {
+        // Ignore
+      }
+      this.sungazeBeamNoise = null;
+    }
+    if (this.sungazeBeamOsc) {
+      try {
+        this.sungazeBeamOsc.stop();
+        this.sungazeBeamOsc.disconnect();
+      } catch {
+        // Ignore
+      }
+      this.sungazeBeamOsc = null;
+    }
+    if (this.sungazeBeamFilter) {
+      try {
+        this.sungazeBeamFilter.disconnect();
+      } catch {
+        // Ignore
+      }
+      this.sungazeBeamFilter = null;
+    }
+    if (this.sungazeBeamGain) {
+      try {
+        this.sungazeBeamGain.disconnect();
+      } catch {
+        // Ignore
+      }
+      this.sungazeBeamGain = null;
+    }
+  }
+
+  public playSungazeDaybreak(): void {
+    if (this.muted || !this.isRunning() || !this.ctx || !this.buses) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const target = this.buses.effects;
+
+    // Deep resonant boom
+    const sub = ctx.createOscillator();
+    const subG = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(140, now);
+    sub.frequency.exponentialRampToValueAtTime(28, now + 1.85);
+    subG.gain.setValueAtTime(0.55, now);
+    subG.gain.exponentialRampToValueAtTime(0.001, now + 2.2);
+    sub.connect(subG);
+    subG.connect(target);
+    sub.start(now);
+    sub.stop(now + 2.3);
+
+    // Wide solar roar + long echo tail
+    const dur = 2.8;
+    const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * dur), ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < data.length; i++) {
+      const t = i / ctx.sampleRate;
+      const env = Math.exp(-t * 1.15) * (0.75 + 0.25 * Math.sin(t * 22));
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buf;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(2800, now);
+    lp.frequency.exponentialRampToValueAtTime(320, now + dur);
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.42, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    noise.connect(lp);
+    lp.connect(ng);
+    ng.connect(target);
+    noise.start(now);
+    noise.stop(now + dur + 0.05);
+
+    // High crystalline chime echo
+    const echo = ctx.createOscillator();
+    const echoG = ctx.createGain();
+    echo.type = 'triangle';
+    echo.frequency.setValueAtTime(880, now);
+    echo.frequency.exponentialRampToValueAtTime(440, now + 2.1);
+    echoG.gain.setValueAtTime(0.14, now);
+    echoG.gain.exponentialRampToValueAtTime(0.001, now + 2.2);
+    echo.connect(echoG);
+    echoG.connect(target);
+    echo.start(now);
+    echo.stop(now + 2.3);
+  }
+
+  public playSungazeOverheatHiss(): void {
+    if (this.muted || !this.isRunning() || !this.ctx || !this.buses) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const target = this.buses.effects;
+
+    const dur = 1.45;
+    const n = ctx.createBufferSource();
+    n.buffer = this.ensureSungazeNoiseBuffer(ctx);
+    n.loop = true;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.setValueAtTime(2200, now);
+    hp.frequency.exponentialRampToValueAtTime(900, now + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.01, now);
+    g.gain.linearRampToValueAtTime(0.32, now + 0.06);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    n.connect(hp);
+    hp.connect(g);
+    g.connect(target);
+    n.start(now);
+    n.stop(now + dur + 0.05);
+  }
+
   public dispose(): void {
+    this.stopSungazeChargeHum();
+    this.stopSungazeBeamLoop();
+    this.sungazeNoiseBuffer = null;
     this.masterFilter?.disconnect();
     this.clockTickGain?.disconnect();
     const allSlots: (ContinuousSlot | null)[] = [

@@ -13,6 +13,7 @@ interface MissionCompleteOverlayProps {
   onCompleteMission3ToCity?: () => void;
   onCompleteMission4ToCity?: () => void;
   onCompleteMission5ToCity?: () => void;
+  onCompleteMission6ToCity?: () => void;
   onReturnToTitle: () => void;
 }
 
@@ -36,6 +37,7 @@ export function MissionCompleteOverlay({
   onCompleteMission3ToCity,
   onCompleteMission4ToCity,
   onCompleteMission5ToCity,
+  onCompleteMission6ToCity,
   onReturnToTitle,
 }: MissionCompleteOverlayProps) {
   const isMission2Summary =
@@ -46,6 +48,8 @@ export function MissionCompleteOverlay({
     mission.mode === 'mission4_part_b' && mission.missionComplete;
   const isMission5Summary =
     mission.mode === 'mission5_part_b' && mission.missionComplete;
+  const isMission6Summary =
+    mission.mode === 'mission6_part_b' && mission.missionComplete;
   const isEndToBeContinued = Boolean(mission.toBeContinued);
   const active =
     mission.missionComplete || isStoryTransitionMode || isEndToBeContinued;
@@ -91,7 +95,9 @@ export function MissionCompleteOverlay({
 
     if (stage === 'fade_black') {
       const t = window.setTimeout(() => {
-        if (isMission5Summary && onCompleteMission5ToCity) {
+        if (isMission6Summary && onCompleteMission6ToCity) {
+          onCompleteMission6ToCity();
+        } else if (isMission5Summary && onCompleteMission5ToCity) {
           onCompleteMission5ToCity();
         } else if (isMission4Summary && onCompleteMission4ToCity) {
           onCompleteMission4ToCity();
@@ -120,12 +126,14 @@ export function MissionCompleteOverlay({
     isMission3Summary,
     isMission4Summary,
     isMission5Summary,
+    isMission6Summary,
     onAdvanceToNextChapter,
     onStartMission2PartA,
     onContinueToOpenWorld,
     onCompleteMission3ToCity,
     onCompleteMission4ToCity,
     onCompleteMission5ToCity,
+    onCompleteMission6ToCity,
   ]);
 
   if (!active) return null;
@@ -192,6 +200,78 @@ export function MissionCompleteOverlay({
               </button>
             </div>
           )}
+        </div>
+      </div>
+    );
+  }
+
+  if (isMission6Summary) {
+    const s6 = mission.mission6Stats;
+    const isSpared = s6?.choice === 'spared';
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Mission 6: Zero Second - Complete"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-[#090704]/95 p-4 select-none"
+      >
+        <div
+          className={`w-full max-w-md rounded-xl border bg-[#120d05]/96 p-6 text-center shadow-2xl sm:p-8 ${
+            isSpared ? 'border-amber-400/70' : 'border-red-500/70'
+          }`}
+        >
+          <div
+            className={`mx-auto flex h-12 w-12 items-center justify-center rounded-full border ${
+              isSpared
+                ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
+                : 'border-red-500/70 bg-red-600/20 text-red-300'
+            }`}
+          >
+            <Flame className="h-6 w-6" />
+          </div>
+          <div className="mt-3 font-mono-tabular text-[11px] font-semibold tracking-[0.26em] text-amber-300 uppercase">
+            Meridian Skyway Bridge · Act II
+          </div>
+          <h2 className="mt-1 font-display text-2xl font-extrabold tracking-wider text-white uppercase sm:text-3xl">
+            MISSION 6: ZERO SECOND - COMPLETE
+          </h2>
+          <p className="mt-2 text-sm text-slate-300">
+            {isSpared
+              ? 'TEMPO spared. Afterburn unlocked and the convoy manifest recovered.'
+              : 'TEMPO absorbed. Stopped Clock unlocked and the convoy manifest recovered.'}
+          </p>
+          <div className="mt-6 grid grid-cols-3 gap-2 rounded-lg border border-white/10 bg-slate-950/85 p-3">
+            <div>
+              <div className="text-[10px] tracking-wider text-slate-400 uppercase">Time</div>
+              <div className="mt-0.5 font-mono-tabular text-sm font-bold text-white">
+                {(s6?.elapsedSeconds ?? mission.elapsedSeconds).toFixed(1)}s
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] tracking-wider text-slate-400 uppercase">Parries</div>
+              <div className="mt-0.5 font-mono-tabular text-sm font-bold text-amber-300">
+                {s6?.parries ?? 0}
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] tracking-wider text-slate-400 uppercase">Choice</div>
+              <div
+                className={`mt-0.5 font-display text-xs font-extrabold uppercase ${
+                  isSpared ? 'text-amber-300' : 'text-red-400'
+                }`}
+              >
+                {isSpared ? 'Spared' : 'Absorbed'}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onCompleteMission6ToCity?.()}
+            className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-amber-500 px-5 py-2.5 font-display text-xs font-extrabold tracking-widest text-slate-950 uppercase transition-colors hover:bg-amber-400"
+          >
+            <span>Return to Meridian City</span>
+            <ArrowRight className="h-4 w-4" />
+          </button>
         </div>
       </div>
     );

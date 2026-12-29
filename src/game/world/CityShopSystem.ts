@@ -782,7 +782,7 @@ export class CityShopSystem {
       this.holdUpCooldown = 95;
       this.sound?.playFlightTakeoff();
       this.callbacks.onBanner?.(
-        `Hold-Up Thwarted at ${shop.def.name}! +$${cash} · +${embers} Embers · 25% Store Discount!`,
+        `Hold-Up Thwarted at ${shop.def.name}! +$${cash} · +${embers} Kindling · 25% Store Discount!`,
         5.0,
       );
     }
@@ -959,7 +959,7 @@ export class CityShopSystem {
         this.courierBeaconGroup.visible = false;
         this.sound?.playFlightTakeoff();
         this.callbacks.onBanner?.(
-          `Express Delivery Complete at ${done.targetShopName}! +$${done.rewardCredits} · +${done.rewardEmbers} Embers`,
+          `Express Delivery Complete at ${done.targetShopName}! +$${done.rewardCredits} · +${done.rewardEmbers} Kindling`,
           4.5,
         );
       } else if (this.activeCourier.timeRemaining <= 0) {

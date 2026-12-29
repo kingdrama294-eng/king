@@ -154,6 +154,7 @@ export class WorldStreamManager {
   private midChunkRadius = 430;
   private farChunkRadius = 620;
   private chunkBuildBudgetMs = 3.5;
+  private pinnedArea: { x: number; z: number; radius: number } | null = null;
 
   constructor(
     scene: THREE.Scene,
@@ -488,6 +489,18 @@ export class WorldStreamManager {
     this.lastScanZ = Number.NaN;
   }
 
+  public pinArea(x: number, z: number, radius: number): void {
+    this.pinnedArea = { x, z, radius };
+    this.prewarmAround(x, z);
+  }
+
+  public clearPin(): void {
+    this.pinnedArea = null;
+    this.forceRescan = true;
+    this.lastScanX = Number.NaN;
+    this.lastScanZ = Number.NaN;
+  }
+
   public update(
     dt: number,
     playerPos: THREE.Vector3,
@@ -592,7 +605,11 @@ export class WorldStreamManager {
       const unloadRadius = this.farChunkRadius + 75;
       for (const [key, chunk] of this.loadedChunks) {
         const dist = distToChunkBox(playerPos.x, playerPos.z, chunk.cx, chunk.cz);
-        if (dist > unloadRadius) {
+        const isPinned =
+          this.pinnedArea !== null &&
+          distToChunkBox(this.pinnedArea.x, this.pinnedArea.z, chunk.cx, chunk.cz) <=
+            this.pinnedArea.radius;
+        if (!isPinned && dist > unloadRadius) {
           this.unloadChunk(key);
         }
       }

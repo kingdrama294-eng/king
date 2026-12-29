@@ -3,8 +3,11 @@ import { SoundEffects } from '../audio/SoundEffects';
 import { CutsceneCameraOverride } from '../camera/ThirdPersonCamera';
 import { CollisionWorld } from '../physics/CollisionWorld';
 import { PlayerController } from '../player/PlayerController';
+import { BALANCE } from '../config/BalanceConfig';
 import {
   BossChoiceTelemetry,
+  BossOrderEntry,
+  ChoiceWitnessType,
   DialogueLineState,
   Mission4CompleteStats,
   Mission4FightLocationId,
@@ -26,6 +29,13 @@ import {
   StormDrainsBuilder,
 } from '../world/StormDrainsBuilder';
 import { BlinkScarSystem } from './BlinkScarSystem';
+import { getBossDifficultyScale, getLastBossDefeated } from './BossOrderSystem';
+import {
+  BossCounterDef,
+  CHOICE_MOMENT_DEFS,
+  getBossCounterDef,
+  getBossReactionLine,
+} from './BossReactionsContent';
 import {
   MISSION4_PARTB_DEFEAT_LINE_1,
   MISSION4_PARTB_DEFEAT_LINE_2,
@@ -63,7 +73,12 @@ export interface Mission4PartBCallbacks {
   onDamagePlayer: (amount: number, knockbackVel?: THREE.Vector3) => void;
   onCheckpointReached?: (checkpoint: StoryCheckpointId) => void;
   onRecoverD12File?: () => void;
-  onChoiceMade?: (heroId: 'emily', outcome: HeroChoiceOutcome) => void;
+  onChoiceMade?: (
+    heroId: 'emily',
+    outcome: HeroChoiceOutcome,
+    witnessType?: ChoiceWitnessType,
+    witnessWeight?: number,
+  ) => void;
   onMissionComplete?: (stats: Mission4CompleteStats) => void;
   onRequestFlightToggle?: (enabled: boolean) => void;
 }
@@ -84,10 +99,9 @@ const LOCATION_LABELS: Record<Mission4FightLocationId, string> = {
   vault_train: 'MOVING VAULT TRAIN',
 };
 
-const BOSS_MAX_HP = 1000;
-const FINAL_PHASE_HP = Math.round(BOSS_MAX_HP * 0.25); // 250 HP
+const BOSS_BASE_MAX_HP = 1000;
 const TRAVEL_INTERVAL_SEC = 25.0;
-const CHOICE_HOLD_SEC = 2.0;
+const CHOICE_HOLD_SEC = CHOICE_MOMENT_DEFS.emily.holdSeconds;
 
 const _tmpVec = new THREE.Vector3();
 
@@ -110,7 +124,15 @@ export class Mission4PartBController {
   private readonly callbacks: Mission4PartBCallbacks;
 
   private phase: Mission4PartBPhase = 'combat';
-  private bossHp = BOSS_MAX_HP;
+  private maxHp = BOSS_BASE_MAX_HP;
+  private damageScale = 1.0;
+  private bossHp = BOSS_BASE_MAX_HP;
+  private lastBossOverride: BossOrderEntry | null | undefined = undefined;
+  private bossReactionLine: string | null = null;
+  private bossReactionTimer = 0;
+  private activeCounterDef: BossCounterDef | null = null;
+  private counterPhaseActive = false;
+  private emilyDodgeCooldown = 0;
   private elapsedSec = 0;
   private perfectCounters = 0;
   private scarCooldown = 1.4;
@@ -238,13 +260,13 @@ export class Mission4PartBController {
         this.callbacks.onShakeCamera(0.42);
         this.particles.emitBurst(emilyPos, 28, 0x5eead4, 12.5, 0.52, 4, 1.5);
         // After a big combo (3 scars) teleport right away (if not final phase)
-        if (this.bossHp > FINAL_PHASE_HP && this.scarsInCycle >= 3 && this.phase === 'combat') {
+        if (this.bossHp > this.maxHp * 0.25 && this.scarsInCycle >= 3 && this.phase === 'combat') {
           this.triggerTravelToNextLocation(false);
         }
       },
       onEmilyBlinkAway: () => {
         this.emilyRecoverTimer = 1.1; // Brief post-combo opening for normal punches
-        if (this.bossHp > FINAL_PHASE_HP && this.scarsInCycle >= 3 && this.phase === 'combat') {
+        if (this.bossHp > this.maxHp * 0.25 && this.scarsInCycle >= 3 && this.phase === 'combat') {
           this.triggerTravelToNextLocation(false);
         }
       },
@@ -301,8 +323,20 @@ export class Mission4PartBController {
     checkpoint: StoryCheckpointId = 'mission4_part_b_boss',
     startLocation: Mission4FightLocationId = 'vault_station',
   ): void {
+    const scale = getBossDifficultyScale();
+    this.maxHp = Math.round(BOSS_BASE_MAX_HP * scale.healthMultiplier);
+    this.damageScale = scale.damageMultiplier;
+    const lastBoss =
+      this.lastBossOverride !== undefined ? this.lastBossOverride : getLastBossDefeated();
+    const rLine = getBossReactionLine('emily', lastBoss);
+    this.bossReactionLine = rLine || null;
+    this.bossReactionTimer = rLine ? 6.0 : 0;
+    this.activeCounterDef = getBossCounterDef('emily', lastBoss);
+    this.counterPhaseActive = false;
+    this.emilyDodgeCooldown = 0;
+
     this.phase = 'combat';
-    this.bossHp = BOSS_MAX_HP;
+    this.bossHp = this.maxHp;
     this.elapsedSec = 0;
     this.perfectCounters = 0;
     this.scarsInCycle = 0;
@@ -339,6 +373,39 @@ export class Mission4PartBController {
       return;
     }
     this.applyLocation(idx, player, false);
+  }
+
+  public setLastBossOverride(override: BossOrderEntry | null | undefined): void {
+    this.lastBossOverride = override;
+  }
+
+  public jumpToChoiceMoment(player: PlayerController): void {
+    this.bossHp = 0;
+    this.enterDefeatSequence(player);
+    this.activeDialogue = null;
+    this.dialogueAudio?.stopLine();
+    this.phase = 'choice';
+    this.spareHoldProgress = 0;
+    this.absorbHoldProgress = 0;
+    player.setCutsceneLock(true, true);
+  }
+
+  public tryBlinkDodgeLink(): boolean {
+    if (
+      this.counterPhaseActive &&
+      this.activeCounterDef?.counterKey === 'emily_blink_dodge_link' &&
+      this.emilyDodgeCooldown <= 0 &&
+      this.phase === 'combat'
+    ) {
+      this.emilyDodgeCooldown = BALANCE.bossCounters.emilyDodgeCooldownSec;
+      this.sound.playEmilyTeleport();
+      this.emilyWorldPos.x += (Math.random() < 0.5 ? -1 : 1) * 9.5;
+      this.layout.emilyGroup.position.copy(this.emilyWorldPos);
+      this.particles.emitBurst(this.emilyWorldPos, 18, 0x5eead4, 9, 0.4);
+      this.showAlert('BLINK SLIPPED OUT OF RANGE!', 1.5);
+      return true;
+    }
+    return false;
   }
 
   private showAlert(text: string, duration = 2.4): void {
@@ -480,7 +547,16 @@ export class Mission4PartBController {
       return;
     }
 
-    if (this.bossHp <= FINAL_PHASE_HP && this.finalPhaseSwitchTimer > 2.9) {
+    if (
+      !this.counterPhaseActive &&
+      this.activeCounterDef &&
+      this.bossHp <= this.maxHp * BALANCE.bossCounters.triggerHealthRatio
+    ) {
+      this.counterPhaseActive = true;
+      this.showAlert(this.activeCounterDef.hintText, 4.2);
+    }
+
+    if (this.bossHp <= this.maxHp * 0.25 && this.finalPhaseSwitchTimer > 2.9) {
       this.finalPhaseSwitchTimer = 2.6;
       this.showAlert('BLINK IS PANICKING — KEEP COUNTERING!', 2.8);
     }
@@ -508,6 +584,19 @@ export class Mission4PartBController {
 
   public handlePhoenixCry(origin: THREE.Vector3, dir: THREE.Vector3, range: number, damage: number): void {
     if (this.phase !== 'combat' || !this.layout.emilyGroup.visible) return;
+    if (
+      this.counterPhaseActive &&
+      this.activeCounterDef?.counterKey === 'emily_blink_dodge_sound' &&
+      this.emilyDodgeCooldown <= 0
+    ) {
+      this.emilyDodgeCooldown = BALANCE.bossCounters.emilyDodgeCooldownSec;
+      this.sound.playEmilyTeleport();
+      this.emilyWorldPos.x += (Math.random() < 0.5 ? -1 : 1) * 7.5;
+      this.layout.emilyGroup.position.copy(this.emilyWorldPos);
+      this.particles.emitBurst(this.emilyWorldPos, 18, 0x5eead4, 9, 0.4);
+      this.showAlert('BLINK DODGED THE CONE!', 1.5);
+      return;
+    }
     const toE = _tmpVec.subVectors(this.layout.emilyGroup.position, origin);
     const dist = toE.length();
     if (dist > range + 2.5 || dist < 0.2) return;
@@ -586,7 +675,8 @@ export class Mission4PartBController {
   private executeChoice(outcome: HeroChoiceOutcome): void {
     this.chosenOutcome = outcome;
     this.outcomeTimer = 0;
-    this.callbacks.onChoiceMade?.('emily', outcome);
+    const def = CHOICE_MOMENT_DEFS.emily;
+    this.callbacks.onChoiceMade?.('emily', outcome, def.witnessType, def.witnessWeight);
 
     if (outcome === 'spared') {
       this.phase = 'spare_outcome';
@@ -648,6 +738,13 @@ export class Mission4PartBController {
       this.alertTimer = Math.max(0, this.alertTimer - dt);
       if (this.alertTimer === 0) this.alertBanner = null;
     }
+    if (this.bossReactionTimer > 0) {
+      this.bossReactionTimer = Math.max(0, this.bossReactionTimer - dt);
+      if (this.bossReactionTimer === 0) this.bossReactionLine = null;
+    }
+    if (this.emilyDodgeCooldown > 0) {
+      this.emilyDodgeCooldown = Math.max(0, this.emilyDodgeCooldown - dt);
+    }
     if (this.travelBannerTimer > 0) {
       this.travelBannerTimer = Math.max(0, this.travelBannerTimer - dt);
       if (this.travelBannerTimer === 0) this.travelLocationBanner = null;
@@ -673,7 +770,7 @@ export class Mission4PartBController {
     if (this.phase === 'combat') {
       this.elapsedSec += dt;
       const loc = this.getCurrentLocationId();
-      const isFinalPhase = this.bossHp <= FINAL_PHASE_HP;
+      const isFinalPhase = this.bossHp <= this.maxHp * 0.25;
 
       // Travelling fight timer (25s normal, or 2-3s panic frenzy below 25% HP!)
       if (isFinalPhase) {
@@ -839,15 +936,15 @@ export class Mission4PartBController {
     if (this.phase === 'choice') {
       if (holdE) {
         this.spareHoldProgress = Math.min(1, this.spareHoldProgress + dt / CHOICE_HOLD_SEC);
-        this.absorbHoldProgress = Math.max(0, this.absorbHoldProgress - dt * 1.4);
+        this.absorbHoldProgress = 0;
         if (this.spareHoldProgress >= 1) this.executeChoice('spared');
       } else if (holdQ) {
         this.absorbHoldProgress = Math.min(1, this.absorbHoldProgress + dt / CHOICE_HOLD_SEC);
-        this.spareHoldProgress = Math.max(0, this.spareHoldProgress - dt * 1.4);
+        this.spareHoldProgress = 0;
         if (this.absorbHoldProgress >= 1) this.executeChoice('absorbed');
       } else {
-        this.spareHoldProgress = Math.max(0, this.spareHoldProgress - dt * 1.1);
-        this.absorbHoldProgress = Math.max(0, this.absorbHoldProgress - dt * 1.1);
+        this.spareHoldProgress = 0;
+        this.absorbHoldProgress = 0;
       }
 
       return {
@@ -916,7 +1013,7 @@ export class Mission4PartBController {
 
   public getTelemetrySummary(playerPos: THREE.Vector3, gameOver: boolean): MissionTelemetry {
     const loc = this.getCurrentLocationId();
-    const isFinalPhase = this.bossHp <= FINAL_PHASE_HP;
+    const isFinalPhase = this.bossHp <= this.maxHp * 0.25;
 
     let objective: MissionObjectiveState | null = null;
     if (!this.isInputBlocked()) {
@@ -934,14 +1031,21 @@ export class Mission4PartBController {
       };
     }
 
+    const choiceDef = CHOICE_MOMENT_DEFS.emily;
     const bossChoice: BossChoiceTelemetry | null =
       this.phase === 'choice'
         ? {
             heroId: 'emily',
-            bossLabel: 'BLINK',
+            bossLabel: choiceDef.bossLabel,
             powerName: 'Flashpoint',
             spareHoldProgress: this.spareHoldProgress,
             absorbHoldProgress: this.absorbHoldProgress,
+            spareLabel: choiceDef.spareLabel,
+            absorbLabel: choiceDef.absorbLabel,
+            spareActionText: choiceDef.spareActionText,
+            absorbActionText: choiceDef.absorbActionText,
+            spareMode: choiceDef.spareMode,
+            witnessLabel: choiceDef.witnessLabel,
           }
         : null;
 
@@ -964,7 +1068,7 @@ export class Mission4PartBController {
         !this.isInputBlocked() && loc === 'storm_drains'
           ? 'Low Ceiling · Storm Drains'
           : null,
-      slowMoActive: this.blinkScars.isSlowMoActive(),
+      slowMoActive: this.blinkScars.isSlowMoActive() || this.phase === 'choice',
       timeFrozen: false,
       yellowTintStrength: 0,
       shardDamageFlash: this.flashOverlayTimer > 0 ? this.flashOverlayTimer / 0.25 : 0,
@@ -979,7 +1083,7 @@ export class Mission4PartBController {
         ? {
             label: 'BLINK',
             health: Math.round(this.bossHp),
-            maxHealth: BOSS_MAX_HP,
+            maxHealth: this.maxHp,
             phaseText: isFinalPhase
               ? 'FINAL PHASE · BROKEN REEL'
               : LOCATION_LABELS[loc],
@@ -994,6 +1098,11 @@ export class Mission4PartBController {
       filmGlitchIntensity: this.filmGlitchIntensity,
       d12FileCloseUp: this.phase === 'd12_file_closeup',
       fightLocationId: loc,
+      bossReactionLine: this.bossReactionLine,
+      counterPhaseHint:
+        this.counterPhaseActive && !this.isInputBlocked()
+          ? (this.activeCounterDef?.hintText ?? null)
+          : null,
     };
   }
 

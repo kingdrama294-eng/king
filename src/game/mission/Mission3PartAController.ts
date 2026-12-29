@@ -7,6 +7,8 @@ import { PlayerController } from '../player/PlayerController';
 import { DialogueLineState, MissionObjectiveState, MissionTelemetry } from '../types';
 import { ParticleEffects } from '../vfx/ParticleEffects';
 import { DynamicObjectManager } from '../world/DynamicObjectManager';
+import { getForeshadowLevel } from './BossOrderSystem';
+import { getMission3Foreshadow } from './BossReactionsContent';
 import {
   MISSION3_PARTA_DRAKE_TAUNTS,
   MISSION3_PARTA_ENDING_LINES,
@@ -97,6 +99,21 @@ export class Mission3PartAController {
   private lastPrompt: string | null = null;
   private lastHoldProgress: { label: string; progress: number } | null = null;
 
+  // Foreshadowing: power outage, emergency lights, under-stage service shaft
+  private foreshadowOverrideLevel: 1 | 2 | 3 | 4 | null = null;
+  private foreshadowTriggered = false;
+  private arenaPowerOutage = false;
+  private outageTimer = 0;
+  private haleFollowupTimer = 0;
+  private foreshadowText: string | null = null;
+  private foreshadowTextTimer = 0;
+  private shaftShadowMesh: THREE.Mesh | null = null;
+  private shaftScratchGroup: THREE.Group | null = null;
+  private emergencyLightMeshes: THREE.Mesh[] = [];
+  private shaftPos = new THREE.Vector3();
+  private extraGeos: THREE.BufferGeometry[] = [];
+  private extraMats: THREE.Material[] = [];
+
   constructor(
     scene: THREE.Scene,
     sound: SoundEffects,
@@ -113,6 +130,7 @@ export class Mission3PartAController {
 
     this.beatMusic = new BeatMusicEngine(sound, 120);
     this.layout = buildMeridianArena(collisionWorld, dynamicObjects, this.soundSystem);
+    this.buildForeshadowProps();
     this.root.add(this.layout.root, this.soundSystem.root);
     scene.add(this.root);
 
@@ -120,6 +138,138 @@ export class Mission3PartAController {
       if (this.phase !== 'active') return;
       this.onBeatFired(beatIndex, isDownbeat);
     });
+  }
+
+  private buildForeshadowProps(): void {
+    const sx = this.layout.stagePos.x;
+    const sz = this.layout.stagePos.z + 7.9;
+    this.shaftPos.set(sx, 1.3, sz);
+
+    const shaftGroup = new THREE.Group();
+    shaftGroup.position.set(sx, 0, sz);
+
+    const recessGeo = new THREE.BoxGeometry(5.6, 2.3, 0.8);
+    const recessMat = new THREE.MeshBasicMaterial({ color: 0x020617 });
+    const recess = new THREE.Mesh(recessGeo, recessMat);
+    recess.position.set(0, 1.2, -0.1);
+    shaftGroup.add(recess);
+    this.extraGeos.push(recessGeo);
+    this.extraMats.push(recessMat);
+
+    const barGeo = new THREE.BoxGeometry(0.12, 2.2, 0.12);
+    const barMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.75, roughness: 0.35 });
+    for (let i = -2.4; i <= 2.41; i += 0.6) {
+      const bar = new THREE.Mesh(barGeo, barMat);
+      bar.position.set(i, 1.2, 0.32);
+      shaftGroup.add(bar);
+    }
+    this.extraGeos.push(barGeo);
+    this.extraMats.push(barMat);
+
+    // KILLA hazard tape strips across the grate
+    const tapeGeo = new THREE.BoxGeometry(6.1, 0.18, 0.08);
+    const tapeMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+    const tape1 = new THREE.Mesh(tapeGeo, tapeMat);
+    tape1.position.set(0, 1.75, 0.44);
+    tape1.rotation.z = 0.08;
+    const tape2 = new THREE.Mesh(tapeGeo, tapeMat);
+    tape2.position.set(0, 0.75, 0.44);
+    tape2.rotation.z = -0.1;
+    shaftGroup.add(tape1, tape2);
+    this.extraGeos.push(tapeGeo);
+    this.extraMats.push(tapeMat);
+
+    // Moving dark shadow silhouette behind grate
+    const shGeo = new THREE.BoxGeometry(1.15, 1.85, 0.25);
+    const shMat = new THREE.MeshBasicMaterial({
+      color: 0x0f172a,
+      transparent: true,
+      opacity: 0.85,
+    });
+    this.shaftShadowMesh = new THREE.Mesh(shGeo, shMat);
+    this.shaftShadowMesh.position.set(-1.6, 1.15, 0.06);
+    shaftGroup.add(this.shaftShadowMesh);
+    this.extraGeos.push(shGeo);
+    this.extraMats.push(shMat);
+
+    // Scratch marks revealed with Heat Sight (V)
+    this.shaftScratchGroup = new THREE.Group();
+    const scGeo = new THREE.BoxGeometry(0.06, 0.68, 0.04);
+    const scMat = new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.0 });
+    for (let i = 0; i < 4; i++) {
+      const m = new THREE.Mesh(scGeo, scMat);
+      m.position.set(-0.45 + i * 0.28, 1.12, 0.41);
+      m.rotation.z = 0.24;
+      this.shaftScratchGroup.add(m);
+    }
+    this.shaftScratchGroup.userData.mat = scMat;
+    shaftGroup.add(this.shaftScratchGroup);
+    this.extraGeos.push(scGeo);
+    this.extraMats.push(scMat);
+
+    this.layout.interiorGroup.add(shaftGroup);
+
+    // Emergency guide strips above each amplifier tower / exit (no extra PointLights)
+    const emGeo = new THREE.BoxGeometry(2.8, 0.22, 0.22);
+    const emMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
+    this.extraGeos.push(emGeo);
+    this.extraMats.push(emMat);
+    for (const t of this.layout.towers) {
+      const strip = new THREE.Mesh(emGeo, emMat);
+      strip.position.set(t.position.x, 10.6, t.position.z);
+      strip.visible = false;
+      this.layout.interiorGroup.add(strip);
+      this.emergencyLightMeshes.push(strip);
+    }
+  }
+
+  public setForeshadowOverrideLevel(level: 1 | 2 | 3 | 4 | null): void {
+    this.foreshadowOverrideLevel = level;
+  }
+
+  private getEffectiveForeshadowLevel(): 1 | 2 | 3 | 4 {
+    return this.foreshadowOverrideLevel ?? getForeshadowLevel();
+  }
+
+  public triggerForeshadowScene(overrideLevel?: 1 | 2 | 3 | 4): void {
+    const level = overrideLevel ?? this.getEffectiveForeshadowLevel();
+    const cfg = getMission3Foreshadow(level);
+    this.foreshadowTriggered = true;
+    this.arenaPowerOutage = true;
+    this.outageTimer = 6.5;
+
+    // Dim arena lighting temporarily (no extra PointLights added)
+    this.layout.interiorGroup.traverse((o) => {
+      if (o instanceof THREE.HemisphereLight) {
+        if (o.userData.baseIntensity === undefined) o.userData.baseIntensity = o.intensity;
+        o.intensity = o.userData.baseIntensity * 0.28;
+      } else if (o instanceof THREE.DirectionalLight) {
+        if (o.userData.baseIntensity === undefined) o.userData.baseIntensity = o.intensity;
+        o.intensity = o.userData.baseIntensity * 0.22;
+      }
+    });
+
+    if (cfg.emergencyLights) {
+      this.emergencyLightMeshes.forEach((m, i) => {
+        m.visible = !this.layout.towers[i]?.destroyed;
+      });
+    }
+
+    if (cfg.genesisLine) {
+      this.commsLine = {
+        id: 'm3-foreshadow-genesis',
+        speaker: 'GENESIS',
+        speakerLabel: 'GENESIS (PA)',
+        colorHex: '#e2e8f0',
+        text: 'Assistance provided, Subject 07.',
+        mode: 'comms',
+      };
+      this.commsTimer = 3.2;
+      this.haleFollowupTimer = 2.6;
+      this.showAlert('ARENA POWER LOST · EMERGENCY LIGHTS ACTIVE', 3.4);
+    } else {
+      this.showAlert('ARENA POWER FLICKERED', 2.8);
+    }
   }
 
   public setDialogueAudioAdapter(adapter: DialogueAudioAdapter | null): void {
@@ -405,6 +555,10 @@ export class Mission3PartAController {
       };
       const cp = cpMap[destroyedCount];
       if (cp) this.callbacks.onCheckpointReached?.(cp);
+
+      if (destroyedCount === 2 && !this.foreshadowTriggered) {
+        this.triggerForeshadowScene();
+      }
     }
   }
 
@@ -596,6 +750,7 @@ export class Mission3PartAController {
     dt: number,
     player: PlayerController,
     interactHeld: boolean,
+    heatSightActive = false,
   ): CutsceneCameraOverride | null {
     this.elapsedSec += dt;
     this.beatMusic.update(dt);
@@ -607,6 +762,59 @@ export class Mission3PartAController {
     if (this.commsTimer > 0) {
       this.commsTimer = Math.max(0, this.commsTimer - dt);
       if (this.commsTimer === 0) this.commsLine = null;
+    }
+    if (this.haleFollowupTimer > 0) {
+      this.haleFollowupTimer = Math.max(0, this.haleFollowupTimer - dt);
+      if (this.haleFollowupTimer === 0) {
+        this.commsLine = {
+          id: 'm3-foreshadow-hale',
+          speaker: 'HALE',
+          speakerLabel: 'HALE (COMMS)',
+          colorHex: '#4ade80',
+          text: "...I didn't do that.",
+          mode: 'comms',
+        };
+        this.commsTimer = 3.2;
+      }
+    }
+    if (this.outageTimer > 0) {
+      this.outageTimer = Math.max(0, this.outageTimer - dt);
+      if (this.outageTimer === 0) {
+        this.arenaPowerOutage = false;
+        this.layout.interiorGroup.traverse((o) => {
+          if (o instanceof THREE.HemisphereLight && o.userData.baseIntensity !== undefined) {
+            o.intensity = o.userData.baseIntensity;
+          } else if (o instanceof THREE.DirectionalLight && o.userData.baseIntensity !== undefined) {
+            o.intensity = o.userData.baseIntensity;
+          }
+        });
+        this.emergencyLightMeshes.forEach((m) => {
+          m.visible = false;
+        });
+      }
+    }
+    if (this.foreshadowTextTimer > 0) {
+      this.foreshadowTextTimer = Math.max(0, this.foreshadowTextTimer - dt);
+      if (this.foreshadowTextTimer === 0) this.foreshadowText = null;
+    }
+
+    // Animate moving shadow & Heat Sight scratch marks behind under-stage grate
+    const fCfg = getMission3Foreshadow(this.getEffectiveForeshadowLevel());
+    if (this.shaftShadowMesh) {
+      this.shaftShadowMesh.visible = fCfg.movingShadow || this.foreshadowTriggered;
+      this.shaftShadowMesh.position.x = Math.sin(this.elapsedSec * 0.65) * 1.9;
+    }
+    if (this.shaftScratchGroup) {
+      const mat = this.shaftScratchGroup.userData.mat as THREE.MeshBasicMaterial | undefined;
+      const distToShaft = player.position.distanceTo(this.shaftPos);
+      const showScratches = heatSightActive && distToShaft < 18;
+      if (mat) {
+        mat.opacity = showScratches ? (fCfg.scratchHighlight ? 0.95 : 0.65) : 0.0;
+      }
+      if (showScratches) {
+        this.foreshadowText = 'Only fresh scratch marks appear behind the grate.';
+        this.foreshadowTextTimer = 0.5;
+      }
     }
 
     const pulse = this.beatMusic.getBeatPulse();
@@ -904,6 +1112,10 @@ export class Mission3PartAController {
         destroyed: t.destroyed,
       })),
       missionAlert: this.alertBanner,
+      foreshadowLevel: this.getEffectiveForeshadowLevel(),
+      foreshadowText: this.foreshadowText,
+      arenaPowerOutage: this.arenaPowerOutage,
+      liveBroadcastBadge: this.phase !== 'complete',
     };
   }
 
@@ -911,6 +1123,8 @@ export class Mission3PartAController {
     this.beatMusic.dispose();
     this.layout.dispose();
     this.soundSystem.dispose();
+    this.extraGeos.forEach((g) => g.dispose());
+    this.extraMats.forEach((m) => m.dispose());
     this.root.parent?.remove(this.root);
   }
 }

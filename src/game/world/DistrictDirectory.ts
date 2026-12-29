@@ -117,6 +117,15 @@ export const SUB_DISTRICT_ZONES: readonly SubDistrictDef[] = [
     bounds: { minX: -82, maxX: 300, minZ: 82, maxZ: 300 },
     priority: 4,
   },
+  {
+    id: 'meridian-skyway',
+    name: 'The Meridian Skyway',
+    code: 'SKY-12',
+    regionId: 'central',
+    subtitle: '12-Lane Elevated Highway · Office Tunnel · Skyway Bridge',
+    bounds: { minX: -720, maxX: 250, minZ: 305, maxZ: 455 },
+    priority: 3,
+  },
 
   // Region: Commercial District
   {

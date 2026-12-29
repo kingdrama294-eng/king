@@ -7,6 +7,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
 import { AbilityManager } from './abilities/AbilityManager';
 import { AbilityContext } from './abilities/AbilityTypes';
+import { resolveFusion } from './abilities/FusionRegistry';
 import { HeroPowerSystem } from './abilities/HeroPowerSystem';
 import { EngineVehicleCandidate } from './audio/AudioEngine';
 import { SoundEffects } from './audio/SoundEffects';
@@ -23,7 +24,17 @@ import {
   REDUCED_MOTION_CAMERA_PRESET,
 } from './camera/CameraBalanceConfig';
 import type { VehicleModelKind } from './world/VehicleModels';
+import { ALL_MOVE_IDS, moveUnlocks } from './combat/CombatEvents';
 import { CombatSystem } from './combat/CombatSystem';
+import { EmberRebirthSystem } from './combat/EmberRebirthSystem';
+import { StartingKitSystem } from './combat/StartingKitSystem';
+import { SungazeSystem, SungazeWeakPointHint } from './combat/SungazeSystem';
+import { BALANCE } from './config/BalanceConfig';
+import {
+  TRAINING_YARD_SPAWN,
+  TrainingYardBuilder,
+  TrainingYardHandle,
+} from './world/TrainingYardBuilder';
 import { ExplosionSystem } from './destruction/ExplosionSystem';
 import { FireSystem } from './destruction/FireSystem';
 import { EmergencyResponseManager } from './emergency/EmergencyResponseManager';
@@ -43,28 +54,97 @@ import { Mission3PartBController } from './mission/Mission3PartBController';
 import { Mission4PartAController } from './mission/Mission4PartAController';
 import { Mission4PartBController } from './mission/Mission4PartBController';
 import { Mission5PartAController } from './mission/Mission5PartAController';
+import { Mission6PartAController } from './mission/Mission6PartAController';
+import { Mission6PartBController } from './mission/Mission6PartBController';
+import { MISSION6B_LINES } from './mission/Mission6PartBContent';
 import { Mission5PartBController } from './mission/Mission5PartBController';
 import { SPIRE_BOUNDS } from './mission/ServerSpireBuilder';
 import {
   addEmbersToSave,
+  addVaultFragmentInSave,
   collectKillaFileInSave,
   DEFAULT_UPGRADES,
   ensureStorySave,
   getSparedAllies,
   getUpgradeMultipliers,
   HeroChoiceOutcome,
+  incrementMarkSightingsInSave,
   loadStorySave,
   loadStorySaveCached,
+  markConfessionShownInSave,
   markHideoutVisitedInSave,
+  markIgniteLearnedInSave,
+  markEmberTutorialSeenInSave,
   Mission1SavedStats,
   purchaseUpgradeInSave,
+  markBroadcastWatchedInSave,
+  markGenomeStrandWokenInSave,
+  markResidentMetInSave,
+  recordBossDefeatInSave,
+  recordVaultLogInSave,
+  resetTutorialPromptsInSave,
+  setAllVaultLogsInSave,
+  setAshedKindlingDropInSave,
+  setBossOrderInSave,
+  setEmilyNestScarInSave,
+  setEquippedLoadoutSlotInSave,
   setFilesRevealedInSave,
+  setHaleConfessionInSave,
   setHeroChoiceInSave,
+  setHollowCityPassphraseBonusInSave,
+  setLocationFlagInSave,
+  setNestDayCyclePausedInSave,
+  setNestTimeOfDayInSave,
+  recordVaultPodInspectedInSave,
+  setObservationRoomToneInSave,
+  setPersonalPodToneInSave,
+  setRosaStateInSave,
+  setShowTutorialPromptsInSave,
+  setToneCountsInSave,
+  setVaultFlagInSave,
+  setVaultFlashlightInSave,
+  setVesselRevealedInSave,
+  setHollowCalmedInSave,
+  setMemoriesExplainedInSave,
+  setHaleReturnToneInSave,
+  markHalePostVaultFirstVisitInSave,
+  completeMission7InSave,
   startNewStorySave,
   StoryCheckpointId,
   toggleAct2MissionCompleteInSave,
+  toggleVaultFragmentInSave,
+  unlockAllNestSpacesInSave,
   updateStoryCheckpoint,
+  updateVaultProgressInSave,
 } from './mission/StorySave';
+import {
+  VAULT_OBSERVATION_CHOICE,
+} from './mission/Mission7PartAContent';
+import {
+  VAULT_ALL_AUDIO_LOGS,
+  VAULT_PERSONAL_POD_CHOICE,
+} from './mission/Mission7PartBContent';
+import {
+  HALE_RETURN_CHOICE,
+  HALE_ROOFTOP_MARK_LINE,
+} from './mission/Mission7PartCContent';
+import { buildRooftopMarkFigure } from './world/HollowBossBuilder';
+import {
+  TheVaultController,
+  VAULT_ORIGIN,
+  VaultSkeletonRoomId,
+  VaultSublevelJumpId,
+} from './world/TheVaultBuilder';
+import { VaultDiscardEntity } from './world/VaultDiscardEntity';
+import { CampusAnnexBuilder } from './world/CampusAnnexBuilder';
+import { ServiceAnnexController } from './world/ServiceAnnexBuilder';
+import { ArenaServiceTunnelController } from './world/ArenaServiceTunnelBuilder';
+import {
+  formatNestClock,
+  getAvailableNestBroadcasts,
+  getNestDayPhase,
+  NEST_CONFESSION_CHOICE,
+} from './mission/NestContent';
 import {
   detectTouchDevice,
   loadSavedMobileSettings,
@@ -119,6 +199,7 @@ import {
   AbilityId,
   Act2MissionId,
   Act2Telemetry,
+  BossOrderEntry,
   CharacterExpression,
   CameraComfortSettings,
   CameraDebugTelemetry,
@@ -126,10 +207,14 @@ import {
   DataNodeSummary,
   DestructionLevel,
   DialogueLineState,
+  DialogueTone,
+  DistrictBannerState,
   EmoteId,
   GameMode,
   GraphicsQualityPreference,
+  HaleConfessionChoice,
   HeroId,
+  HeroPowerId,
   HideoutStationId,
   MinimapBuildingRect,
   Mission3CompleteStats,
@@ -138,15 +223,25 @@ import {
   Mission4FightLocationId,
   MissionTelemetry,
   MobileControlSettings,
+  NestTelemetry,
   NightModeOverride,
   PlayerCustomization,
   PlayerTelemetry,
   ShadowsOverride,
+  ToneCounts,
   TransitTelemetry,
   UpgradeId,
+  VaultDiscardKind,
+  VaultFragmentId,
   WeatherOverride,
   WorldDiscoveryState,
 } from './types';
+import { getCanonDistrictAtPosition } from './mission/BossOrderSystem';
+import { MarkSightingSystem } from './world/MarkSightingSystem';
+import { getWorldDistrictAt } from './world/WorldPlan';
+import { WorldLandmarkSilhouettes } from './world/WorldLandmarkSilhouettes';
+import { WorldPlanOverlay } from './world/WorldPlanOverlay';
+import { runWorldValidator, WorldValidationReport } from './world/WorldValidator';
 import { WORLD_COUNTRY_BOUNDS } from './world/WorldRegions';
 import { PlayerVehicleSystem } from './vehicle/PlayerVehicleSystem';
 import { ParticleEffects } from './vfx/ParticleEffects';
@@ -191,6 +286,16 @@ import {
   LOWELL_CLOCKTOWER_TOP_Y,
   LowellDistrictBuilder,
 } from './world/LowellDistrictBuilder';
+import { CollisionDebugRenderer } from './physics/CollisionDebugRenderer';
+import {
+  auditPermanentLandmarks,
+  LandmarkAuditItem,
+} from './world/LandmarkCollisionAudit';
+import type { SkywayValidationReport } from './world/SkywayRoute';
+import {
+  MeridianSkywayBuilder,
+  SKYWAY_BRIDGE_T_END,
+} from './world/MeridianSkywayBuilder';
 import { getTerrainHeight } from './world/TerrainHeight';
 import { DISCOVERY_LOCATIONS, getRegionAtPosition } from './world/WorldRegions';
 import { WorldStreamManager } from './world/WorldStreamManager';
@@ -199,7 +304,7 @@ export interface EngineCallbacks {
   onTelemetry: (telemetry: PlayerTelemetry) => void;
   onCustomizeZoomChange?: (distance: number) => void;
   onHideoutStationOpen?: (
-    station: 'mission_board' | 'upgrade_station' | 'files_terminal',
+    station: 'mission_board' | 'upgrade_station' | 'files_terminal' | 'genome_map' | 'news_terminal',
   ) => void;
   onWebGLContextLost?: (lost: boolean) => void;
   onInitError?: (message: string) => void;
@@ -341,6 +446,22 @@ export class PhonixEngine {
   private mission4PartA: Mission4PartAController | null = null;
   private mission4PartB: Mission4PartBController | null = null;
   private mission5PartA: Mission5PartAController | null = null;
+  private mission6PartA: Mission6PartAController | null = null;
+  private mission6PartB: Mission6PartBController | null = null;
+  private mission6LastCheckpoint: StoryCheckpointId = 'mission6_part_b_boss';
+  private afterburnTimer = 0;
+  private afterburnTrailTimer = 0;
+  private stoppedClockTimer = 0;
+  private stoppedClockStoredHits: {
+    target: { id: string; position: THREE.Vector3; isAlive: () => boolean; onDamage: (ev: { targetId: string; amount: number; hitPoint: THREE.Vector3; direction: THREE.Vector3; sourceAbility: 'fire'; chainDepth: number }) => void };
+    amount: number;
+    point: THREE.Vector3;
+    orb: THREE.Mesh;
+  }[] = [];
+  private stoppedClockOrbGeo: THREE.SphereGeometry | null = null;
+  private stoppedClockOrbMat: THREE.MeshBasicMaterial | null = null;
+  private bridgeReopenTimer = 0;
+  private sonicBoomTutorialShown = false;
   private mission5PartB: Mission5PartBController | null = null;
   private mission5FailReason: string | null = null;
   private mission5FailTimer = 0;
@@ -363,19 +484,116 @@ export class PhonixEngine {
   private readonly halcyonTower: HalcyonTowerBuilder;
   private readonly stormDrains: StormDrainsBuilder;
   private readonly lowellDistrict: LowellDistrictBuilder;
+  private readonly meridianSkyway: MeridianSkywayBuilder;
+  private readonly collisionDebug: CollisionDebugRenderer;
+  private readonly worldSilhouettes: WorldLandmarkSilhouettes;
+  private readonly worldPlanOverlay: WorldPlanOverlay;
+  private worldValidatorReport: WorldValidationReport | null = null;
+  private skywayValidatorReport: SkywayValidationReport | null = null;
+  private skywayAuditResults: LandmarkAuditItem[] = [];
+  private skywayFallTest: {
+    active: boolean;
+    startY: number;
+    timer: number;
+    minDeckY: number;
+  } | null = null;
+  private skywayFallTestResult: string | null = null;
+  private readonly _skywayKnockScratch = new THREE.Vector3();
+  private readonly skywayTrafficCallbacks = {
+    onDamagePlayer: (amount: number, knockDir: THREE.Vector3): void => {
+      this._skywayKnockScratch.copy(knockDir).multiplyScalar(14);
+      this._skywayKnockScratch.y = Math.max(4.5, this._skywayKnockScratch.y);
+      this.combat.damagePlayer(amount, this.playerController, this._skywayKnockScratch);
+    },
+    onBouncePlayer: (knockDir: THREE.Vector3, strength: number): void => {
+      this.playerController.velocity.addScaledVector(knockDir, strength);
+      this.playerController.velocity.y = Math.max(this.playerController.velocity.y, 6.0);
+    },
+    onThrownVehicleHit: (pos: THREE.Vector3, radius: number, damage: number): void => {
+      this.particles.emitBurst(pos, 14, 0xff8a30, 8.5, 0.45, 9.0, 1.5);
+      const distToPlayer = this.playerController.position.distanceTo(pos);
+      this.sound.playExplosionAt(distToPlayer, damage >= 120 ? 'large' : 'medium', pos);
+      if (this.gameMode === 'mission6_part_a' && this.mission6PartA) {
+        this.mission6PartA.handlePlayerImpact(pos, radius + 1.0, damage);
+      }
+      const enemies = this.getActiveHostileEnemies();
+      const rSq = (radius + 1.5) * (radius + 1.5);
+      for (let i = 0; i < enemies.length; i++) {
+        const e = enemies[i];
+        if (!e.isAlive()) continue;
+        if (e.position.distanceToSquared(pos) <= rSq) {
+          e.applySungazeHit(damage, 35, true, 0.65);
+        }
+      }
+    },
+  };
   private readonly act2Landmarks: Act2CityLandmarks;
-  private readonly halesHideout: HalesHideoutController;
+  private readonly campusAnnex: CampusAnnexBuilder;
+  private serviceAnnex: ServiceAnnexController | null = null;
+  private arenaTunnel: ArenaServiceTunnelController | null = null;
+  private devSealedDoorsUnlocked = false;
+  private activeAnnexTriggerPrompt: string | null = null;
+  private halesHideout: HalesHideoutController | null = null;
+  private theVault: TheVaultController | null = null;
+  private vaultObservationChoiceOpen = false;
+  private vaultPersonalPodChoiceOpen = false;
+  private vaultHaleReturnChoiceOpen = false;
+  private rooftopEndingActive = false;
+  private rooftopEndingStage: 'mark' | 'summary' | 'm8_title' | 'tbc' = 'mark';
+  private rooftopEndingTimer = 0;
+  private rooftopThunderTimer = 0;
+  private rooftopMarkObj: { group: THREE.Group; capePivot: THREE.Group; dispose: () => void } | null = null;
+  private vaultReturnCityPos: { x: number; y: number; z: number; yaw: number } = { x: -20.5, y: 0.35, z: -165, yaw: -Math.PI * 0.5 };
+  private vaultNoiseForceShow = false;
+  private vaultElapsedSeconds = 0;
+  private vaultLastFlightAllowed = false;
+  private vaultLastSpaceTapMs = 0;
+  private readonly trainingYardDiscards: VaultDiscardEntity[] = [];
+  private confessionChoiceOpen = false;
+  private nestReturnCityPos: { x: number; y: number; z: number; yaw: number } = { x: -88.5, y: 0.25, z: 56, yaw: Math.PI * 0.5 };
   private readonly openWorldActivities: OpenWorldActivities;
   private readonly nearbyBuildingsScratch: MinimapBuildingRect[] = [];
   private dialogueAudioAdapter?: DialogueAudioAdapter;
   private keyEHeld = false;
   private keyQHeld = false;
+  private keyGHeld = false;
+  private quickWheelOpen = false;
+  private quickWheelSelectedSlot = 1;
+  private devFusionsEnabled = false;
+  private lastSlotPress: { powerId: HeroPowerId; timeMs: number } | null = null;
+  private ashedOverlayTimer = 0;
+  private ashedTickerText: string | null = null;
+  private ashedTickerTimer = 0;
+  private fusionBannerText: string | null = null;
+  private fusionBannerTimer = 0;
+  private callInBannerText: string | null = null;
+  private callInBannerTimer = 0;
+  private tutorialToastText: string | null = null;
+  private tutorialToastTimer = 0;
+  private readonly emberRebirth: EmberRebirthSystem;
+  private readonly startingKit: StartingKitSystem;
+  public readonly sungaze: SungazeSystem;
+  private daybreakCamTimer = 0;
+  private readonly daybreakCamPos = new THREE.Vector3();
+  private readonly daybreakCamLook = new THREE.Vector3();
+  private readonly _sgRightScratch = new THREE.Vector3();
+  private readonly trainingYard: TrainingYardHandle;
+  private readonly _aimScratch = new THREE.Vector3();
+  private readonly _projScratch = new THREE.Vector3();
+  private readonly _heatMarkersScratch: {
+    id: string;
+    kind: 'weak_point' | 'hidden_enemy' | 'danger_person' | 'drone_trail';
+    screenX: number;
+    screenY: number;
+    label?: string;
+  }[] = [];
   private powerUnlockBannerTimer = 0;
   private powerUnlockBannerText: string | null = null;
   private touchHoldInteract = false;
   private lastSpaceTapMs = 0;
   private isHideoutOverlayOpen = false;
   private basePunchDamageMult = 1.0;
+  private baseMaxHealth = 100;
   private lastMissionTickResult: ReturnType<Mission1PartAController['update']> | null = null;
   private lastPartBTickResult: ReturnType<Mission1PartBController['update']> | null = null;
   private lastMission2TickResult: ReturnType<Mission2PartAController['update']> | null = null;
@@ -423,6 +641,12 @@ export class PhonixEngine {
   private openWorldUnlockBannerTimer = 0;
   private comingSoonBannerTimer = 0;
   private interludeComingSoonTimer = 0;
+  private readonly markSightings: MarkSightingSystem;
+  private activeDistrictId: string | null = null;
+  private districtBannerState: DistrictBannerState | null = null;
+  private districtBannerTimer = 0;
+  private confessionComingSoonOpen = false;
+  private vaultComingSoonOpen = false;
 
   constructor(
     private readonly container: HTMLElement,
@@ -548,19 +772,53 @@ export class PhonixEngine {
     this.halcyonTower = new HalcyonTowerBuilder(this.scene, this.collisionWorld);
     this.stormDrains = new StormDrainsBuilder(this.scene, this.collisionWorld);
     this.lowellDistrict = new LowellDistrictBuilder(this.scene, this.collisionWorld);
+    this.meridianSkyway = new MeridianSkywayBuilder(this.scene, this.collisionWorld);
+    this.campusAnnex = new CampusAnnexBuilder(this.scene, this.collisionWorld);
     this.act2Landmarks = new Act2CityLandmarks(this.scene, this.collisionWorld);
-    this.halesHideout = new HalesHideoutController(this.scene, this.collisionWorld);
+    this.markSightings = new MarkSightingSystem(this.scene, () => {
+      incrementMarkSightingsInSave();
+      this.cachedAct2Telemetry = null;
+    });
+    // Lazy-loaded on enter: THE NEST is NOT constructed until entered and is fully disposed on exit!
+    this.emberRebirth = new EmberRebirthSystem();
+    this.emberRebirth.onOneSegmentTutorial = () => {
+      markEmberTutorialSeenInSave('oneSegment');
+      this.showTutorialToast('EMBER GAUGE: Combat & rescues charge Rebirth. Fill all segments to revive.');
+    };
+    this.emberRebirth.onFullGaugeTutorial = () => {
+      markEmberTutorialSeenInSave('fullGauge');
+      this.showTutorialToast('EMBER GAUGE FULL: Rebirth is ready.');
+    };
+    this.emberRebirth.onBurnoutEnded = () => {
+      this.playerCharacter.setBurnoutState(false, this.atmosphere.getElapsedTime());
+      this.playerController.setMaxHealth(this.baseMaxHealth);
+      this.showTutorialToast('BURNOUT ENDED: Max health restored.');
+    };
     this.heroPowers = new HeroPowerSystem(this.scene);
     const bootSave = loadStorySave();
     if (bootSave) {
-      this.heroPowers.syncChoices(bootSave.choices.heroes);
-      this.halesHideout.setDrakeOutcome(bootSave.choices.heroes['drake'] ?? null);
+      this.heroPowers.syncChoices(bootSave.choices.heroes, bootSave.equippedLoadout);
+      this.emberRebirth.visible = Boolean(bootSave.rebirthUnlocked);
+      this.emberRebirth.seenOneSegment = Boolean(bootSave.emberTutorials?.oneSegment);
+      this.emberRebirth.seenFullGauge = Boolean(bootSave.emberTutorials?.fullGauge);
+      this.emberRebirth.syncAbsorbedHeroCount(this.heroPowers.getAbsorbedCount());
+      if (bootSave.ashedKindlingDrop && bootSave.ashedKindlingDrop.amount > 0) {
+        this.emberRebirth.setAshedDrop(
+          bootSave.ashedKindlingDrop.x,
+          bootSave.ashedKindlingDrop.y,
+          bootSave.ashedKindlingDrop.z,
+          bootSave.ashedKindlingDrop.amount,
+        );
+      }
       const blinkDone = bootSave.act2Completed.includes('blinkstorm');
       const hollowDone = bootSave.act2Completed.includes('hollow_city');
-      this.halesHideout.setEmilyOutcome(bootSave.choices.heroes['emily'] ?? null, blinkDone);
-      this.halesHideout.setKaiOutcome(bootSave.choices.heroes['kai'] ?? null, hollowDone);
+      const zeroDone = bootSave.act2Completed.includes('zero_second');
       const deadAirDone = bootSave.act2Completed.includes('dead_air');
       this.act2Landmarks.setKlaxonDefeated(deadAirDone);
+      this.act2Landmarks.setTempoDefeated(
+        zeroDone,
+        bootSave.skywayBridgeStatus === 'reopened',
+      );
       this.cityAdditions.setKlaxonDefeated(deadAirDone);
       this.cityAdditions.setBlinkDefeated(blinkDone);
       this.cityAdditions.setMarionetteDefeated(hollowDone);
@@ -692,6 +950,34 @@ export class PhonixEngine {
       this.collisionWorld,
     );
     this.playerController.setSoundEffects(this.sound);
+    this.playerController.skywaySafetyNet = (pos, prevY, vel) => {
+      if (
+        this.gameMode === 'mission6_part_b' &&
+        this.mission6PartB?.isSafetyNetDisabled()
+      ) {
+        return false;
+      }
+      return this.meridianSkyway.safetyNetCheck(pos, prevY, vel);
+    };
+
+    this.collisionDebug = new CollisionDebugRenderer(this.scene);
+    this.worldSilhouettes = new WorldLandmarkSilhouettes(this.scene);
+    this.worldPlanOverlay = new WorldPlanOverlay(this.scene);
+    this.skywayValidatorReport = this.meridianSkyway.validateAndClearCorridor(true);
+    this.skywayAuditResults = auditPermanentLandmarks(this.collisionWorld);
+    this.worldValidatorReport = runWorldValidator(this.collisionWorld);
+    if (this.worldValidatorReport.issues.length > 0) {
+      console.info('[WorldValidator] Startup findings:', this.worldValidatorReport.issues);
+    }
+    if (this.skywayValidatorReport.corridorViolationCount > 0 || this.skywayValidatorReport.disconnectedCount > 0) {
+      console.info(
+        `[SkywayValidator] Startup auto-repair: disconnected=${this.skywayValidatorReport.disconnectedCount}, corridorViolations=${this.skywayValidatorReport.corridorViolationCount}`,
+      );
+    }
+    const landmarkIssues = this.skywayAuditResults.filter((a) => a.thinDecks > 0 || a.overlaps > 0);
+    if (landmarkIssues.length > 0) {
+      console.info('[LandmarkAudit] Findings:', landmarkIssues);
+    }
 
     this.combat = new CombatSystem(
       this.scene,
@@ -700,6 +986,57 @@ export class PhonixEngine {
       this.disturbances,
       this.sound,
     );
+    this.startingKit = new StartingKitSystem(
+      this.scene,
+      this.collisionWorld,
+      this.particles,
+      this.sound,
+    );
+    this.combat.startingKit = this.startingKit;
+    this.combat.onAttackHitsCivilian = (pos, radius) => {
+      if (this.gameMode === 'mission5_part_a' && this.mission5PartA) {
+        const hit = this.mission5PartA.stealth.checkPlayerAttackHitsCivilian(pos, radius);
+        if (hit) {
+          this.mission5PartA.applyPlayerAttackAt(pos, radius, 0);
+          return true;
+        }
+      }
+      return false;
+    };
+    this.combat.onQuakeStunDrones = (pos, radius) => {
+      if (this.gameMode === 'mission6_part_a' && this.mission6PartA) {
+        const maxDistSq = (radius + 2.5) * (radius + 2.5);
+        for (const d of this.mission6PartA.hunterDrones.drones) {
+          if (d.dead || d.falling) continue;
+          if (d.position.distanceToSquared(pos) <= maxDistSq) {
+            d.staggerTimer = Math.max(d.staggerTimer, 2.2);
+            d.lockTimer = 0;
+          }
+        }
+      }
+    };
+    this.startingKit.onAttackHitsCivilian = this.combat.onAttackHitsCivilian;
+    this.startingKit.onDamageHunterDrones = (pos, radius, damage) => {
+      if (this.gameMode === 'mission6_part_a' && this.mission6PartA) {
+        this.mission6PartA.handlePlayerImpact(pos, radius + 1.2, damage);
+        return true;
+      }
+      if (this.gameMode === 'mission6_part_b' && this.mission6PartB) {
+        this.mission6PartB.handlePlayerImpact(pos, radius + 1.2, damage);
+        return true;
+      }
+      return false;
+    };
+    this.startingKit.onDamageExtraTarget = (pos, radius, damage) =>
+      this.cityShopSystem.applyDamageAt(pos, radius, damage);
+    this.playerController.onDiveLanded = () => {
+      this.combat.diveCharged = true;
+      this.sound.playLandThud(14);
+      this.startingKit.spawnShockRing(this.playerController.position, 0xff8c1a, 0.5, 4.0, 0.3);
+    };
+    this.playerController.onWingRoll = () => {
+      this.particles.emitBurst(this.playerController.position, 8, 0xff8c1a, 4.2, 0.25, 0, 0);
+    };
     this.combat.onPlayerHit = (guarded) => {
       if (this.isMobileMode || this.isTouchDevice) {
         triggerHaptic(
@@ -713,8 +1050,282 @@ export class PhonixEngine {
         triggerHaptic([18], this.mobileSettings.hapticsEnabled);
       }
     };
-    this.combat.onMeleeStrikeAt = (pos, radius, dmg) =>
-      this.cityShopSystem.applyDamageAt(pos, radius, dmg);
+    this.combat.onMeleeStrikeAt = (pos, radius, dmg) => {
+      let hit = this.cityShopSystem.applyDamageAt(pos, radius, dmg);
+      if (this.gameMode === 'mission7_part_a' && this.theVault) {
+        const isHeavy = this.combat.diveCharged || dmg >= 42;
+        if (this.theVault.hitDiscardsNear(pos, radius, dmg, isHeavy)) hit = true;
+        if (isHeavy) {
+          if (this.theVault.tryBreakWeakWall(pos, radius + 1.5)) hit = true;
+        }
+      }
+      if (this.gameMode === 'training_yard' && this.trainingYardDiscards.length > 0) {
+        const isHeavy = this.combat.diveCharged || dmg >= 42;
+        for (const d of this.trainingYardDiscards) {
+          if (d.position.distanceTo(pos) <= radius + 1.0) {
+            d.applyDamage(dmg, isHeavy);
+            hit = true;
+          }
+        }
+      }
+      return hit;
+    };
+
+    this.sungaze = new SungazeSystem(
+      this.scene,
+      this.collisionWorld,
+      this.particles,
+      this.sound,
+      {
+        getEyeOrigins: (outLeft, outRight) => {
+          this.playerCharacter.getEyeWorldPositions(outLeft, outRight);
+        },
+        getAimRay: (outOrigin, outDir) => {
+          outOrigin.copy(this.thirdPersonCam.camera.position);
+          this.thirdPersonCam.camera.getWorldDirection(outDir).normalize();
+        },
+        isFlying: () => this.playerController.isFlying(),
+        getDaybreakBlockedReason: () => {
+          if (this.gameMode === 'mission1_part_a') return 'Blocked inside KILLA Tower labs';
+          if (this.gameMode === 'mission2_part_a') return 'Blocked inside KILLA Tower spire';
+          if (this.gameMode === 'hales_hideout') return 'Blocked underground in THE NEST';
+          if (this.gameMode === 'mission7_part_a') return 'Daybreak disabled inside THE VAULT';
+          if (
+            this.gameMode === 'open_world' &&
+            this.stormDrains.isInsideTunnel(this.playerController.position)
+          ) {
+            return 'Blocked inside underground tunnel';
+          }
+          if (this.gameMode === 'mission1_part_b' && this.playerController.position.y < 14) {
+            return 'Fly higher into open Atrium airspace';
+          }
+          if (this.gameMode === 'mission4_part_a' && this.playerController.position.y < 3.5) {
+            return 'Blocked inside enclosed transit car';
+          }
+          if (this.gameMode === 'mission6_part_b') {
+            return 'Daybreak disabled during TEMPO duel';
+          }
+          return null;
+        },
+        isOutdoorsForDaybreak: () => {
+          const p = this.playerController.position;
+          if (!this.playerController.isFlying()) return false;
+          if (
+            this.gameMode === 'mission1_part_a' ||
+            this.gameMode === 'mission2_part_a' ||
+            this.gameMode === 'hales_hideout' ||
+            this.gameMode === 'mission7_part_a' ||
+            this.gameMode === 'mission6_part_b'
+          ) {
+            return false;
+          }
+          if (this.gameMode === 'open_world' && this.stormDrains.isInsideTunnel(p)) {
+            return false;
+          }
+          const gY =
+            this.gameMode === 'training_yard' || this.gameMode === 'mission1_part_b'
+              ? 0
+              : getTerrainHeight(p.x, p.z);
+          return p.y - gY >= BALANCE.sungaze.daybreakMinAirborneY;
+        },
+        isBurnoutActive: () => this.emberRebirth.burnoutActive,
+        isFlareTimeActive: () => this.emberRebirth.flareTimeRemaining > 0,
+        isHeatSightActive: () => this.startingKit.heatSightActive,
+        getGroundYAt: (x, z) =>
+          this.gameMode === 'training_yard' || this.gameMode === 'mission1_part_b'
+            ? 0
+            : getTerrainHeight(x, z),
+        getWeakPointHints: (out: SungazeWeakPointHint[]) => {
+          const enemies = this.getActiveHostileEnemies();
+          for (let i = 0; i < enemies.length; i++) {
+            const e = enemies[i];
+            if (!e.isAlive() || e.isHeld) continue;
+            out.push({
+              id: e.id,
+              position: new THREE.Vector3(
+                e.position.x + e.weakPointOffset.x,
+                e.position.y + e.weakPointOffset.y,
+                e.position.z + e.weakPointOffset.z,
+              ),
+            });
+          }
+          if (this.gameMode === 'mission6_part_a' && this.mission6PartA) {
+            for (const d of this.mission6PartA.hunterDrones.drones) {
+              if (d.dead || d.falling) continue;
+              out.push({ id: d.id, position: d.position });
+            }
+          }
+        },
+        isCivilianBlockingLine: (start, end, safetyRadius) => {
+          if (this.gameMode === 'mission5_part_a' && this.mission5PartA) {
+            // In Lowell District: cuts beam off cleanly — NOT a fail state or hostage harm!
+            return this.mission5PartA.stealth.isCivilianBlockingLine(start, end, safetyRadius);
+          }
+          if (this.gameMode === 'open_world') {
+            return this.pedestrians.isPedestrianBlockingLine(start, end, safetyRadius);
+          }
+          if (this.gameMode === 'training_yard') {
+            const abx = end.x - start.x;
+            const aby = end.y - start.y;
+            const abz = end.z - start.z;
+            const lenSq = abx * abx + aby * aby + abz * abz;
+            if (lenSq < 1e-4) return false;
+            const radSq = (safetyRadius + 0.55) * (safetyRadius + 0.55);
+            const civs = this.trainingYard.civilianPositions;
+            for (let i = 0; i < civs.length; i++) {
+              const p = civs[i];
+              const cy = p.y + 1.0;
+              const t = Math.max(
+                0,
+                Math.min(1, ((p.x - start.x) * abx + (cy - start.y) * aby + (p.z - start.z) * abz) / lenSq),
+              );
+              const dx = p.x - (start.x + abx * t);
+              const dy = cy - (start.y + aby * t);
+              const dz = p.z - (start.z + abz * t);
+              if (dx * dx + dy * dy + dz * dz <= radSq) return true;
+            }
+          }
+          return false;
+        },
+        onBeamHitEnemies: (ctx) => {
+          let hitAny = false;
+          const isPin = ctx.form === 'pinpoint';
+          const isDb = ctx.form === 'daybreak';
+          const baseDmg = isDb
+            ? BALANCE.sungaze.daybreak.damage
+            : isPin
+              ? BALANCE.sungaze.pinpoint.damage
+              : BALANCE.sungaze.sunbeam.dps * ctx.dt;
+          const armorMelt = isDb
+            ? 999
+            : isPin
+              ? 0
+              : BALANCE.sungaze.sunbeam.armorMeltPerSec * ctx.dt;
+          const stagger = isDb
+            ? BALANCE.sungaze.daybreak.staggerSec
+            : isPin
+              ? BALANCE.sungaze.pinpoint.staggerSec
+              : BALANCE.sungaze.sunbeam.staggerSec;
+          const hitRad = isDb ? BALANCE.sungaze.daybreak.bandRadius : 1.35;
+          const abx = ctx.endPoint.x - ctx.origin.x;
+          const aby = ctx.endPoint.y - ctx.origin.y;
+          const abz = ctx.endPoint.z - ctx.origin.z;
+          const lenSq = Math.max(0.0001, abx * abx + aby * aby + abz * abz);
+
+          const enemies = this.getActiveHostileEnemies();
+          for (let i = 0; i < enemies.length; i++) {
+            const e = enemies[i];
+            if (!e.isAlive() || e.isHeld) continue;
+            // Mark (Mission 2A): tiny stagger only, never opens him up, HP floor >= 75%
+            if (this.gameMode === 'mission2_part_a' && this.mission2PartA && e === this.mission2PartA.getBossEnemyTarget()) {
+              const cx = e.position.x;
+              const cy = e.position.y + 1.0;
+              const cz = e.position.z;
+              const t = Math.max(0, Math.min(1, ((cx - ctx.origin.x) * abx + (cy - ctx.origin.y) * aby + (cz - ctx.origin.z) * abz) / lenSq));
+              const d = Math.hypot(cx - (ctx.origin.x + abx * t), cy - (ctx.origin.y + aby * t), cz - (ctx.origin.z + abz * t));
+              if (d <= hitRad + 1.1) {
+                this.mission2PartA.applySungazeHit(baseDmg);
+                hitAny = true;
+              }
+              continue;
+            }
+            const cx = e.position.x;
+            const cy = e.position.y + e.stats.height * 0.55;
+            const cz = e.position.z;
+            const t = Math.max(0, Math.min(1, ((cx - ctx.origin.x) * abx + (cy - ctx.origin.y) * aby + (cz - ctx.origin.z) * abz) / lenSq));
+            const d = Math.hypot(cx - (ctx.origin.x + abx * t), cy - (ctx.origin.y + aby * t), cz - (ctx.origin.z + abz * t));
+            if (d <= hitRad + e.stats.radius) {
+              const wpBonus =
+                ctx.snappedWeakPointId && ctx.snappedWeakPointId === e.id
+                  ? BALANCE.sungaze.pinpoint.weakPointBonusMult
+                  : 1.0;
+              e.applySungazeHit(baseDmg * wpBonus, armorMelt, isDb, stagger);
+              hitAny = true;
+            }
+          }
+
+          // Hunter Drones (Mission 6A): Sunbeam does NOT break shields; Daybreak does!
+          if (this.gameMode === 'mission6_part_a' && this.mission6PartA) {
+            const droneRes = this.mission6PartA.hunterDrones.handleSungazeHit(
+              ctx.origin,
+              ctx.direction,
+              ctx.endPoint,
+              ctx.form,
+              baseDmg,
+              BALANCE.sungaze.sunbeam.droneWeakPointMult,
+            );
+            if (droneRes.hitAny) hitAny = true;
+          }
+
+          // TEMPO (Mission 6B): Sungaze hangs light lines, Sunbeam brief stun, Pinpoint cuts cables
+          if (this.gameMode === 'mission6_part_b' && this.mission6PartB) {
+            if (
+              this.mission6PartB.handleSungazeHit(
+                ctx.form,
+                ctx.endPoint,
+                ctx.origin,
+                ctx.dt,
+              )
+            ) {
+              hitAny = true;
+            }
+          }
+
+          // THE VAULT (Mission 7 Part A): Pinpoint melts keypad locks; beams knock out Discards non-lethally
+          if (this.gameMode === 'mission7_part_a' && this.theVault) {
+            if (isPin && this.theVault.handlePinpointHit(ctx.endPoint)) {
+              hitAny = true;
+            }
+            if (this.theVault.hitDiscardsNear(ctx.endPoint, isDb ? 3.5 : 1.35, baseDmg * 0.7, isDb)) {
+              hitAny = true;
+            }
+          }
+
+          if (this.gameMode === 'open_world' && (isPin || isDb)) {
+            this.cityShopSystem.applyDamageAt(ctx.endPoint, isDb ? 5.5 : 1.5, baseDmg * 0.6);
+          }
+          return hitAny;
+        },
+        onSparkTargetHit: (point, radius) => {
+          if (this.gameMode === 'mission7_part_a' && this.theVault) {
+            if (this.theVault.handleSparkBurstHit(point)) return true;
+          }
+          return this.startingKit.triggerSparkTargetsAt(point, radius);
+        },
+        onTriggerDaybreakCinematics: (origin, dir, slowMoSec) => {
+          this.daybreakCamTimer = slowMoSec;
+          this._sgRightScratch.crossVectors(dir, THREE.Object3D.DEFAULT_UP).normalize();
+          if (this._sgRightScratch.lengthSq() < 0.01) this._sgRightScratch.set(1, 0, 0);
+          const cfg = BALANCE.sungaze.daybreak;
+          this.daybreakCamPos
+            .copy(origin)
+            .addScaledVector(this._sgRightScratch, cfg.cameraOffsetRight)
+            .addScaledVector(dir, -cfg.cameraOffsetBack);
+          this.daybreakCamPos.y += cfg.cameraOffsetUp;
+          this.daybreakCamLook.copy(origin).addScaledVector(dir, 26);
+        },
+        onShakeCamera: (amount) => this.thirdPersonCam.addShake(amount),
+      },
+    );
+
+    this.trainingYard = TrainingYardBuilder.build(
+      this.scene,
+      this.collisionWorld,
+      this.sharedNpcAssetPool,
+      this.particles,
+      this.sound,
+      this.startingKit,
+      {
+        fireProjectile: (origin, dir, speed, dmg, isElite, id) => {
+          this.combat.fireEnemyProjectile(origin, dir, speed, dmg, isElite, id);
+        },
+        heavySlam: (origin, radius, dmg) => {
+          this.combat.executeHeavySlam(origin, radius, dmg, this.playerController);
+        },
+        onDefeated: () => {},
+      },
+      this.sungaze,
+    );
 
     this.emergencySystem = new EmergencyResponseManager(
       this.scene,
@@ -1008,6 +1619,12 @@ export class PhonixEngine {
         }
         if (this.gameMode === 'mission5_part_b' && this.mission5PartB) {
           this.mission5PartB.handlePlayerImpact(pos, 5.5, 95);
+        }
+        if (this.gameMode === 'mission6_part_a' && this.mission6PartA) {
+          this.mission6PartA.handlePlayerImpact(pos, 6.0, 95);
+        }
+        if (this.gameMode === 'mission6_part_b' && this.mission6PartB) {
+          this.mission6PartB.handlePlayerImpact(pos, 6.0, 95);
         }
         if (this.gameMode === 'open_world') {
           this.openWorldActivities.handlePlayerPowerOrStrikeImpact(pos, 5.5, 95);
@@ -1519,6 +2136,9 @@ export class PhonixEngine {
   }
 
   private getActiveHostileEnemies() {
+    if (this.gameMode === 'training_yard') {
+      return this.trainingYard.dummies;
+    }
     if (this.gameMode === 'mission1_part_a' && this.missionPartA) {
       return this.missionPartA.getGuards();
     }
@@ -1562,24 +2182,53 @@ export class PhonixEngine {
     this.emitTelemetry();
   }
 
+  private showTutorialToast(msg: string, sec = 5.0): void {
+    this.tutorialToastText = msg;
+    this.tutorialToastTimer = sec;
+  }
+
   private handleMissionHealthDepleted(): void {
     if (this.missionGameOver) return;
-    const isStoryMission =
-      this.gameMode === 'mission1_part_a' ||
-      this.gameMode === 'mission1_part_b' ||
-      this.gameMode === 'mission2_part_a' ||
-      this.gameMode === 'mission2_part_b' ||
-      this.gameMode === 'mission3_part_a' ||
-      this.gameMode === 'mission3_part_b' ||
-      this.gameMode === 'mission4_part_a' ||
-      this.gameMode === 'mission4_part_b' ||
-      this.gameMode === 'mission5_part_a' ||
-      this.gameMode === 'mission5_part_b';
-    if (this.isRebirthUnlocked() && (!isStoryMission || !this.missionRebirthUsed)) {
-      this.triggerPhoenixRebirth();
-    } else {
+    // Mission 1 & Mission 2 Part A keep Rebirth locked
+    if (!this.isRebirthUnlocked()) {
       this.triggerMissionGameOver();
+      return;
     }
+    if (this.emberRebirth.canAutoRebirth()) {
+      this.triggerPhoenixRebirth();
+      return;
+    }
+    if (this.gameMode === 'open_world') {
+      this.triggerAshed();
+      return;
+    }
+    this.triggerMissionGameOver();
+  }
+
+  public triggerAshed(): void {
+    const save = ensureStorySave();
+    const dropFraction = BALANCE.rebirth.ashedKindlingDropRatio;
+    const dropAmount = Math.floor(save.embers * dropFraction);
+    const p = this.playerController.position;
+    if (dropAmount > 0) {
+      addEmbersToSave(-dropAmount);
+      this.emberRebirth.setAshedDrop(p.x, p.y, p.z, dropAmount);
+      setAshedKindlingDropInSave({ x: p.x, y: p.y, z: p.z, amount: dropAmount });
+    }
+    this.ashedOverlayTimer = 3.0;
+    this.ashedTickerText = 'BREAKING: SUBJECT 07 DESTROYED?';
+    this.ashedTickerTimer = 9.0;
+    this.emberRebirth.endBurnout();
+    this.emberRebirth.markEncounterReset();
+    this.enterHalesHideout();
+    this.playerController.revive();
+    this.showTutorialToast(
+      dropAmount > 0
+        ? `ASHED: Dropped ${dropAmount} Kindling at fall site. Return to reclaim it.`
+        : 'ASHED: Reformed at THE NEST.',
+      5.5,
+    );
+    this.emitTelemetry();
   }
 
   public triggerMelee(): void {
@@ -1593,6 +2242,48 @@ export class PhonixEngine {
       enemies,
       this.dynamicObjects,
     );
+    if (hit && this.stoppedClockTimer > 0 && this.gameMode === 'open_world') {
+      if (!this.stoppedClockOrbGeo) {
+        this.stoppedClockOrbGeo = new THREE.SphereGeometry(0.28, 8, 8);
+      }
+      if (!this.stoppedClockOrbMat) {
+        this.stoppedClockOrbMat = new THREE.MeshBasicMaterial({
+          color: 0xef4444,
+          transparent: true,
+          opacity: 0.85,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+      }
+      const pPos = this.playerController.position;
+      const storeDmg =
+        BALANCE.heroPowers.brian.absorb.damage *
+        BALANCE.heroPowers.brian.absorb.damageScale *
+        this.combat.damageMultiplier;
+      for (let i = 0; i < enemies.length; i++) {
+        const e = enemies[i];
+        if (!e.isAlive() || e.position.distanceTo(pPos) > 4.6) continue;
+        const point = e.position.clone().add(new THREE.Vector3(0, 1.2, 0));
+        const orb = new THREE.Mesh(this.stoppedClockOrbGeo, this.stoppedClockOrbMat);
+        orb.position.copy(point);
+        this.scene.add(orb);
+        this.stoppedClockStoredHits.push({
+          target: e,
+          amount: storeDmg,
+          point,
+          orb,
+        });
+      }
+    }
+    if (hit && this.heroPowers.hasAbsorbedPassive('drake')) {
+      const pPos = this.playerController.position;
+      for (let i = 0; i < enemies.length; i++) {
+        const e = enemies[i];
+        if (e.isAlive() && e.position.distanceTo(pPos) <= 4.2) {
+          e.applyBurn(BALANCE.heroPowers.drake.absorb.passiveBurnDurationSeconds);
+        }
+      }
+    }
     if (hit && this.gameMode === 'mission2_part_a' && this.mission2PartA) {
       const dir = new THREE.Vector3();
       this.thirdPersonCam.camera.getWorldDirection(dir).normalize();
@@ -1649,6 +2340,23 @@ export class PhonixEngine {
         .add(new THREE.Vector3(0, 1.1, 0))
         .addScaledVector(dir, 2.6);
       this.mission5PartB.handlePlayerImpact(strikePos, 4.4, 54 * this.combat.damageMultiplier);
+    } else if (this.gameMode === 'mission6_part_a' && this.mission6PartA) {
+      const dir = new THREE.Vector3();
+      this.thirdPersonCam.camera.getWorldDirection(dir).normalize();
+      const strikePos = this.playerController.position
+        .clone()
+        .add(new THREE.Vector3(0, 1.1, 0))
+        .addScaledVector(dir, 2.8);
+      this.mission6PartA.handlePlayerImpact(strikePos, 4.2, 42 * this.combat.damageMultiplier);
+    } else if (this.gameMode === 'mission6_part_b' && this.mission6PartB) {
+      const dir = new THREE.Vector3();
+      this.thirdPersonCam.camera.getWorldDirection(dir).normalize();
+      const strikePos = this.playerController.position
+        .clone()
+        .add(new THREE.Vector3(0, 1.1, 0))
+        .addScaledVector(dir, 2.8);
+      const baseDmg = 46 * this.combat.damageMultiplier;
+      this.mission6PartB.handlePlayerImpact(strikePos, 4.4, baseDmg);
     } else if (this.gameMode === 'open_world') {
       const dir = new THREE.Vector3();
       this.thirdPersonCam.camera.getWorldDirection(dir).normalize();
@@ -1678,7 +2386,7 @@ export class PhonixEngine {
     if (assist.subduedCount > 0) {
       addEmbersToSave(15);
       this.interactiveWorld.showBanner(
-        `Civic Assist (+15 Embers) · ${assist.chargeLabel ?? 'Suspect Subdued for MCPD'}`,
+        `Civic Assist (+15 Kindling) · ${assist.chargeLabel ?? 'Suspect Subdued for MCPD'}`,
         3.4,
       );
     }
@@ -1706,24 +2414,10 @@ export class PhonixEngine {
     this.mission3PartB?.setDialogueAudioAdapter(adapter ?? null);
     this.mission4PartA?.setDialogueAudioAdapter(adapter ?? null);
     this.mission4PartB?.setDialogueAudioAdapter(adapter ?? null);
-    this.halesHideout.setDialogueAudioAdapter(adapter ?? null);
+    this.halesHideout?.setDialogueAudioAdapter(adapter ?? null);
   }
 
-  private triggerPhoenixRebirth(): void {
-    if (this.missionGameOver) return;
-    if (!this.isRebirthUnlocked()) {
-      this.triggerMissionGameOver();
-      return;
-    }
-    this.playerController.revive();
-    this.playerController.stamina = this.playerController.maxStamina;
-    this.abilityManager.restoreEnergy(100);
-    this.combat.resetRespawnTimer();
-    this.missionRebirthUsed = true;
-    this.missionRebirthInvulnTimer = 2.6;
-    this.missionPartARebirthNoticeTimer = 2.6;
-    this.missionPartB?.markRebirthTriggered();
-
+  private fireRebirthBurst(consumeGauge: boolean): void {
     const p = this.playerController.position;
     const fxOrigin = new THREE.Vector3(p.x, p.y + 0.9, p.z);
     this.particles.emitBurst(fxOrigin, 38, 0xff7b00, 9.0, 0.9, 6, 1.5);
@@ -1732,11 +2426,57 @@ export class PhonixEngine {
       new THREE.Vector3(p.x, p.y + 0.15, p.z),
       0xff7b00,
       0.7,
-      7.2,
+      BALANCE.rebirth.burstRadiusMeters,
       0.55,
     );
     this.sound.playRebirthFlame();
     this.thirdPersonCam.addShake(0.32);
+
+    const enemies = this.getActiveHostileEnemies();
+    for (let i = 0; i < enemies.length; i++) {
+      const e = enemies[i];
+      if (!e.isAlive()) continue;
+      const d = e.position.distanceTo(p);
+      if (d > BALANCE.rebirth.burstRadiusMeters) continue;
+      const dirE = e.position.clone().sub(p).normalize();
+      e.staggerTimer = Math.max(e.staggerTimer, 1.1);
+      e.onDamage({
+        targetId: e.id,
+        amount: BALANCE.rebirth.burstDamage * this.combat.damageMultiplier,
+        hitPoint: e.position.clone().add(new THREE.Vector3(0, 1.0, 0)),
+        direction: dirE,
+        sourceAbility: 'fire',
+        chainDepth: 0,
+      });
+      e.velocity.addScaledVector(dirE, BALANCE.rebirth.burstKnockback);
+    }
+
+    if (consumeGauge) {
+      this.emberRebirth.consumeAutoRebirth();
+      const effMax = this.emberRebirth.getEffectiveMaxHealth(this.baseMaxHealth);
+      this.playerController.setMaxHealth(effMax);
+      this.playerController.health = Math.max(
+        1,
+        Math.round(effMax * BALANCE.rebirth.autoRestoreHealthRatio),
+      );
+      this.playerCharacter.setBurnoutState(true, this.atmosphere.getElapsedTime());
+    }
+  }
+
+  private triggerPhoenixRebirth(): void {
+    if (this.missionGameOver) return;
+    if (!this.isRebirthUnlocked()) {
+      this.triggerMissionGameOver();
+      return;
+    }
+    this.playerController.stamina = this.playerController.maxStamina;
+    this.abilityManager.restoreEnergy(100);
+    this.combat.resetRespawnTimer();
+    this.missionRebirthUsed = true;
+    this.missionRebirthInvulnTimer = 2.6;
+    this.missionPartARebirthNoticeTimer = 2.6;
+    this.missionPartB?.markRebirthTriggered();
+    this.fireRebirthBurst(true);
 
     if (this.gameMode === 'mission1_part_b' && this.missionPartB?.isFlightAllowed()) {
       this.playerController.velocity.y = Math.max(
@@ -1861,6 +2601,25 @@ export class PhonixEngine {
       return;
     }
     if (
+      save.checkpoint === 'mission6_part_b_boss' ||
+      save.checkpoint === 'mission6_part_b_sync' ||
+      save.checkpoint === 'mission6_part_b_phase3' ||
+      save.checkpoint === 'mission6_part_b_choice'
+    ) {
+      this.startMission6PartB(save.checkpoint);
+      return;
+    }
+    if (
+      save.checkpoint === 'mission6_part_a_intro' ||
+      save.checkpoint === 'mission6_part_a_convoy' ||
+      save.checkpoint === 'mission6_part_a_t1' ||
+      save.checkpoint === 'mission6_part_a_t2' ||
+      save.checkpoint === 'mission6_part_a_t3'
+    ) {
+      this.startMission6PartA(save.checkpoint);
+      return;
+    }
+    if (
       save.checkpoint === 'mission5_part_b_mindscape' ||
       save.checkpoint === 'mission5_part_b_boss' ||
       save.checkpoint === 'mission5_part_b_defeat'
@@ -1943,6 +2702,59 @@ export class PhonixEngine {
       this.startMission1PartBDirect(save.checkpoint);
       return;
     }
+    if (
+      save.checkpoint === 'mission7_part_a_entry' ||
+      save.checkpoint === 'mission7_part_a_checkpoint' ||
+      save.checkpoint === 'mission7_part_a_atrium' ||
+      save.checkpoint === 'mission7_part_a_sub20'
+    ) {
+      this.enterTheVault(
+        save.checkpoint === 'mission7_part_a_sub20'
+          ? -20
+          : save.checkpoint === 'mission7_part_a_atrium'
+            ? -15
+            : -10,
+      );
+      return;
+    }
+    if (
+      save.checkpoint === 'mission7_part_b_entry' ||
+      save.checkpoint === 'mission7_part_b_cleaners' ||
+      save.checkpoint === 'mission7_part_b_archive' ||
+      save.checkpoint === 'mission7_part_b_gallery' ||
+      save.checkpoint === 'mission7_part_b_atrium' ||
+      save.checkpoint === 'mission7_part_b_sub30'
+    ) {
+      const roomMap: Record<string, VaultSkeletonRoomId> = {
+        mission7_part_b_cleaners: 'r_cleaners_wing',
+        mission7_part_b_archive: 'r_discard_archive',
+        mission7_part_b_gallery: 'r_discard_archive',
+        mission7_part_b_atrium: 'r_lower_atrium',
+        mission7_part_b_sub30: 'r_sub30_sign',
+      };
+      this.enterTheVaultPartB(roomMap[save.checkpoint]);
+      return;
+    }
+    if (
+      save.checkpoint === 'mission7_part_c_chamber' ||
+      save.checkpoint === 'mission7_part_c_phase2' ||
+      save.checkpoint === 'mission7_part_c_reach' ||
+      save.checkpoint === 'mission7_part_c_ascent' ||
+      save.checkpoint === 'mission7_part_c_rooftop'
+    ) {
+      if (save.checkpoint === 'mission7_part_c_rooftop') {
+        this.startMission7RooftopEnding();
+      } else {
+        const phaseMap: Record<string, 'chamber' | 'phase2' | 'phase3' | 'ascent'> = {
+          mission7_part_c_chamber: 'chamber',
+          mission7_part_c_phase2: 'phase2',
+          mission7_part_c_reach: 'phase3',
+          mission7_part_c_ascent: 'ascent',
+        };
+        this.enterTheVaultPartC(phaseMap[save.checkpoint] ?? 'chamber');
+      }
+      return;
+    }
     this.startMission1PartA(save.checkpoint);
   }
 
@@ -1955,6 +2767,25 @@ export class PhonixEngine {
       return;
     }
     if (save) {
+      if (
+        save.checkpoint === 'mission6_part_b_boss' ||
+        save.checkpoint === 'mission6_part_b_sync' ||
+        save.checkpoint === 'mission6_part_b_phase3' ||
+        save.checkpoint === 'mission6_part_b_choice'
+      ) {
+        this.startMission6PartB(save.checkpoint);
+        return;
+      }
+      if (
+        save.checkpoint === 'mission6_part_a_intro' ||
+        save.checkpoint === 'mission6_part_a_convoy' ||
+        save.checkpoint === 'mission6_part_a_t1' ||
+        save.checkpoint === 'mission6_part_a_t2' ||
+        save.checkpoint === 'mission6_part_a_t3'
+      ) {
+        this.startMission6PartA(save.checkpoint);
+        return;
+      }
       if (
         save.checkpoint === 'mission5_part_b_mindscape' ||
         save.checkpoint === 'mission5_part_b_boss' ||
@@ -2121,6 +2952,7 @@ export class PhonixEngine {
       },
       this.dialogueAudioAdapter,
     );
+    this.missionPartA.registerSungazeTargets(this.sungaze);
 
     if (
       checkpoint === 'mission1_part_a_labs' ||
@@ -2422,9 +3254,15 @@ export class PhonixEngine {
             rebirthUnlocked: true,
             unlockPowers: ['telekinesis', 'flight'],
           });
+          // First scripted Rebirth is free, no Burnout, gauge starts empty
+          this.emberRebirth.visible = true;
+          this.emberRebirth.emptyGauge();
+          this.emberRebirth.endBurnout();
+          this.emberRebirth.markEncounterReset();
           this.emitTelemetry();
         },
         onCheckpointReached: (cp) => {
+          this.emberRebirth.markEncounterReset();
           updateStoryCheckpoint(cp, {
             currentMission: 'mission2',
             unlockPowers: ['telekinesis', 'flight'],
@@ -2493,6 +3331,8 @@ export class PhonixEngine {
     this.playerController.revive();
     this.abilityManager.restoreEnergy(100);
     this.missionRebirthUsed = false;
+    this.emberRebirth.visible = true;
+    this.emberRebirth.markEncounterReset();
     this.missionRebirthInvulnTimer = 0;
     this.missionPartARebirthNoticeTimer = 0;
     this.cityMissionMarkers.resetEntryCooldown(2.4);
@@ -2536,7 +3376,7 @@ export class PhonixEngine {
     this.setPaused(false);
     this.missionGameOver = false;
     this.disposeActiveMission();
-    this.halesHideout.setActive(false, false);
+    this.disposeHalesHideout();
     this.isMapOpen = false;
     this.isCustomizeOpen = false;
     this.isHideoutOverlayOpen = false;
@@ -2557,15 +3397,21 @@ export class PhonixEngine {
     const deadAirDone = Boolean(owSave?.act2Completed.includes('dead_air'));
     const blinkDone = Boolean(owSave?.act2Completed.includes('blinkstorm'));
     const hollowDone = Boolean(owSave?.act2Completed.includes('hollow_city'));
+    const zeroDone = Boolean(owSave?.act2Completed.includes('zero_second'));
     this.heroPowers.syncChoices(owSave?.choices.heroes ?? {});
     this.act2Landmarks.setKlaxonDefeated(deadAirDone);
+    this.act2Landmarks.setTempoDefeated(
+      zeroDone,
+      owSave?.skywayBridgeStatus === 'reopened',
+    );
     this.cityAdditions.setKlaxonDefeated(deadAirDone);
     this.cityAdditions.setBlinkDefeated(blinkDone);
     this.cityAdditions.setMarionetteDefeated(hollowDone);
     this.lowellDistrict.setRecoveredCiviliansVisible(hollowDone);
-    this.halesHideout.setDrakeOutcome(owSave?.choices.heroes['drake'] ?? null);
-    this.halesHideout.setEmilyOutcome(owSave?.choices.heroes['emily'] ?? null, blinkDone);
-    this.halesHideout.setKaiOutcome(owSave?.choices.heroes['kai'] ?? null, hollowDone);
+    this.halesHideout?.setDrakeOutcome(owSave?.choices.heroes['drake'] ?? null);
+    this.halesHideout?.setEmilyOutcome(owSave?.choices.heroes['emily'] ?? null, blinkDone);
+    this.halesHideout?.setKaiOutcome(owSave?.choices.heroes['kai'] ?? null, hollowDone);
+    this.halesHideout?.setBrianOutcome(owSave?.choices.heroes['brian'] ?? null, zeroDone);
 
     this.gameMode = 'open_world';
     this.applyWorldVisibilityForMode('open_world');
@@ -2577,11 +3423,13 @@ export class PhonixEngine {
     const save = loadStorySave();
     const mult = getUpgradeMultipliers(save?.upgrades);
     this.basePunchDamageMult = mult.punchDamageMult;
+    this.baseMaxHealth = mult.maxHealth;
     this.combat.damageMultiplier =
       this.basePunchDamageMult * this.cityShopSystem.getKineticDamageMultiplier();
-    this.playerController.setMaxHealth(mult.maxHealth);
+    const effMax = this.emberRebirth.getEffectiveMaxHealth(this.baseMaxHealth);
+    this.playerController.setMaxHealth(effMax);
     if (!preserveHealthRatio) {
-      this.playerController.heal(mult.maxHealth);
+      this.playerController.heal(effMax);
     }
     this.abilityManager.flight.speedScale = mult.flightSpeedMult;
     this.abilityManager.flight.boostDrainMult = mult.boostDrainMult;
@@ -2593,9 +3441,679 @@ export class PhonixEngine {
     this.abilityManager.telekinesis.rangeMult = mult.tkRangeMult;
     this.abilityManager.telekinesis.throwMult = mult.tkThrowMult;
     this.combat.rebirthRecoveryMult = mult.rebirthCooldownMult;
+    this.sungaze.applyUpgrades(
+      mult.sungazeHeatCapacityMult,
+      mult.sungazeHeatRecoveryMult,
+      mult.sungazeDaybreakCooldownMult,
+    );
+  }
+
+  private ensureHalesHideout(): HalesHideoutController {
+    if (this.halesHideout) return this.halesHideout;
+    const hideout = new HalesHideoutController(this.scene, this.collisionWorld);
+    hideout.setDialogueAudioAdapter(this.dialogueAudioAdapter ?? null);
+    hideout.onIgniteLessonChargeGauge = () => {
+      this.emberRebirth.visible = true;
+      this.emberRebirth.fillFull();
+      this.showTutorialToast('IGNITE TEST: Hold G to trigger Flare Time and catch the drone!');
+      this.emitTelemetry();
+    };
+    hideout.onIgniteLessonComplete = () => {
+      markIgniteLearnedInSave();
+      this.showTutorialToast('IGNITE: Hold G with a full Ember gauge.');
+      this.emitTelemetry();
+    };
+    hideout.onConfessionChoiceNeeded = () => {
+      this.confessionChoiceOpen = true;
+      if (document.pointerLockElement === this.renderer.domElement) {
+        document.exitPointerLock?.();
+      }
+      this.emitTelemetry();
+    };
+    hideout.onConfessionComplete = (choice) => {
+      this.confessionChoiceOpen = false;
+      setHaleConfessionInSave(choice);
+      setNestTimeOfDayInSave(hideout.getTimeOfDay());
+      this.cachedAct2Telemetry = null;
+      this.showTutorialToast('OBJECTIVE: Descend to Sublevel -30 (Marker placed at KILLA Tower base).', 6.5);
+      this.emitTelemetry();
+    };
+    this.halesHideout = hideout;
+    return hideout;
+  }
+
+  private disposeHalesHideout(): void {
+    if (!this.halesHideout) return;
+    setNestTimeOfDayInSave(this.halesHideout.getTimeOfDay());
+    this.halesHideout.dispose();
+    this.halesHideout = null;
+    this.confessionChoiceOpen = false;
+  }
+
+  private disposeTheVault(): void {
+    if (!this.theVault) return;
+    this.theVault.dispose();
+    this.theVault = null;
+    this.vaultObservationChoiceOpen = false;
+    this.vaultPersonalPodChoiceOpen = false;
+    this.vaultHaleReturnChoiceOpen = false;
+  }
+
+  private disposeRooftopMark(): void {
+    if (!this.rooftopMarkObj) return;
+    this.scene.remove(this.rooftopMarkObj.group);
+    this.rooftopMarkObj.dispose();
+    this.rooftopMarkObj = null;
+  }
+
+  private disposeServiceAnnex(): void {
+    if (!this.serviceAnnex) return;
+    this.serviceAnnex.dispose();
+    this.serviceAnnex = null;
+  }
+
+  private disposeArenaTunnel(): void {
+    if (!this.arenaTunnel) return;
+    this.arenaTunnel.dispose();
+    this.arenaTunnel = null;
+  }
+
+  public enterServiceAnnex(): void {
+    const existingSave = loadStorySave();
+    if (!existingSave?.confessionShown && !this.devSealedDoorsUnlocked) {
+      this.showTutorialToast('Complete Dr. Hale’s Confession at THE NEST to unlock the Service Annex.', 4.2);
+      return;
+    }
+    this.sound.unlock();
+    this.sound.playUiToggle();
+    this.setPaused(false);
+    this.disposeActiveMission();
+    this.disposeHalesHideout();
+    this.disposeTheVault();
+    this.disposeArenaTunnel();
+    this.disposeServiceAnnex();
+    this.isMapOpen = false;
+    this.isCustomizeOpen = false;
+    this.isHideoutOverlayOpen = false;
+    this.cityShopSystem.closeShopModal();
+    this.playerController.clearInputs();
+    this.abilityManager.flight.setFlightLocked('Low ceilings. Flight disabled.', this.abilityContext);
+    this.playerController.setCutsceneLock(false, false);
+
+    this.serviceAnnex = new ServiceAnnexController(this.scene, this.collisionWorld);
+    const sp = this.serviceAnnex.getSpawnWorldPos();
+    this.playerController.teleportTo(sp.x, sp.y, sp.z, Math.PI);
+    this.thirdPersonCam.yaw = Math.PI;
+    this.thirdPersonCam.pitch = 0.2;
+    this.gameMode = 'service_annex';
+    this.applyWorldVisibilityForMode('service_annex');
+    this.emitTelemetry();
+  }
+
+  public exitServiceAnnex(): void {
+    this.disposeServiceAnnex();
+    this.startOpenWorld(true);
+    const sp = this.campusAnnex.getDockSpawnWorldPos();
+    this.playerController.teleportTo(sp.x, sp.y, sp.z, -Math.PI * 0.5);
+    this.thirdPersonCam.yaw = -Math.PI * 0.5;
+    this.emitTelemetry();
+  }
+
+  public enterArenaServiceTunnel(entry: 'arena' | 'vault' = 'arena'): void {
+    this.sound.unlock();
+    this.sound.playUiToggle();
+    this.setPaused(false);
+    this.disposeActiveMission();
+    this.disposeHalesHideout();
+    this.disposeTheVault();
+    this.disposeServiceAnnex();
+    this.disposeArenaTunnel();
+    this.isMapOpen = false;
+    this.isCustomizeOpen = false;
+    this.isHideoutOverlayOpen = false;
+    this.cityShopSystem.closeShopModal();
+    this.playerController.clearInputs();
+    this.abilityManager.flight.setFlightLocked('Low ceilings. Flight disabled.', this.abilityContext);
+    this.playerController.setCutsceneLock(false, false);
+
+    setLocationFlagInSave('arenaTunnelExplored', true);
+    this.arenaTunnel = new ArenaServiceTunnelController(this.scene, this.collisionWorld);
+    const sp = this.arenaTunnel.getSpawnWorldPos(entry);
+    const yaw = entry === 'arena' ? 0 : Math.PI;
+    this.playerController.teleportTo(sp.x, sp.y, sp.z, yaw);
+    this.thirdPersonCam.yaw = yaw;
+    this.thirdPersonCam.pitch = 0.2;
+    this.gameMode = 'arena_tunnel';
+    this.applyWorldVisibilityForMode('arena_tunnel');
+    this.emitTelemetry();
+  }
+
+  public exitArenaServiceTunnel(dest: 'arena' | 'vault' = 'arena'): void {
+    this.disposeArenaTunnel();
+    if (dest === 'vault') {
+      this.enterTheVault(-16);
+      return;
+    }
+    this.startOpenWorld(true);
+    const sp = this.campusAnnex.getArenaDoorSpawnWorldPos();
+    this.playerController.teleportTo(sp.x, sp.y, sp.z, 0);
+    this.thirdPersonCam.yaw = 0;
+    this.emitTelemetry();
+  }
+
+  public enterTheVault(initialSublevel?: VaultSublevelJumpId): void {
+    const existingSave = loadStorySave();
+    if (!existingSave?.confessionShown && initialSublevel === undefined) {
+      this.showTutorialToast('Complete Dr. Hale’s Confession at THE NEST to unlock THE VAULT.', 4.5);
+      return;
+    }
+    if (this.gameMode === 'open_world') {
+      this.vaultReturnCityPos = {
+        x: this.playerController.position.x,
+        y: Math.max(0.25, this.playerController.position.y),
+        z: this.playerController.position.z,
+        yaw: this.playerController.facingYaw,
+      };
+    }
+    this.sound.unlock();
+    this.sound.playUiToggle();
+    this.setPaused(false);
+    this.missionGameOver = false;
+    this.vaultComingSoonOpen = false;
+    this.vaultObservationChoiceOpen = false;
+    this.vaultPersonalPodChoiceOpen = false;
+    this.vaultHaleReturnChoiceOpen = false;
+    this.vaultElapsedSeconds = 0;
+    this.disposeActiveMission();
+    this.disposeHalesHideout();
+    this.disposeTheVault();
+    this.isMapOpen = false;
+    this.isCustomizeOpen = false;
+    this.isHideoutOverlayOpen = false;
+    this.cityShopSystem.closeShopModal();
+    this.playerController.clearInputs();
+    this.abilityManager.flight.setFlightLocked('Low ceilings. Flight disabled.', this.abilityContext);
+    this.playerController.setCutsceneLock(false, false);
+
+    const save = ensureStorySave();
+    setLocationFlagInSave('vaultEntered', true);
+    this.disposeServiceAnnex();
+    this.disposeArenaTunnel();
+    this.theVault = new TheVaultController(
+      this.scene,
+      this.collisionWorld,
+      {
+        onCheckpoint: (id, worldPos) => {
+          updateVaultProgressInSave({
+            checkpoint: id,
+            pos: { x: worldPos.x, y: worldPos.y, z: worldPos.z },
+            elapsedSeconds: this.vaultElapsedSeconds,
+          });
+        },
+        onLogCollected: (log) => {
+          recordVaultLogInSave(log.id);
+          this.sound.playUiClick();
+          this.cachedAct2Telemetry = null;
+          this.emitTelemetry();
+        },
+        onObservationChoiceStart: () => {
+          this.vaultObservationChoiceOpen = true;
+          if (document.pointerLockElement === this.renderer.domElement) {
+            document.exitPointerLock?.();
+          }
+          this.emitTelemetry();
+        },
+        onFlagTriggered: (flag) => {
+          setVaultFlagInSave(flag, true);
+          this.cachedAct2Telemetry = null;
+        },
+        onDiscardCalmed: (_kind, kindlingReward, totalCalmed, firstCalm) => {
+          if (firstCalm) setVaultFlagInSave('calmedFirstDiscard', true);
+          addEmbersToSave(kindlingReward);
+          updateVaultProgressInSave({
+            discardsCalmed: totalCalmed,
+            elapsedSeconds: this.vaultElapsedSeconds,
+          });
+          this.showTutorialToast(`Discard calmed · +${kindlingReward} Kindling`, 3.0);
+          this.cachedAct2Telemetry = null;
+          this.emitTelemetry();
+        },
+        onDiscardKnockedOut: (_kind, totalKO) => {
+          updateVaultProgressInSave({
+            discardsKnockedOut: totalKO,
+            elapsedSeconds: this.vaultElapsedSeconds,
+          });
+          this.cachedAct2Telemetry = null;
+          this.emitTelemetry();
+        },
+        onNoiseEmitted: () => {
+          // handled continuously in telemetry snapshot
+        },
+        onDamagePlayer: (amt) => {
+          if (!this.isInvincible) {
+            this.combat.damagePlayer(amt, this.playerController);
+          }
+        },
+        onElevatorEndingComplete: () => {
+          const tel = this.theVault?.getTelemetry();
+          updateVaultProgressInSave({
+            checkpoint: 'mission7_part_a_sub20',
+            discardsCalmed: tel?.discardsCalmed ?? 0,
+            discardsKnockedOut: tel?.discardsKnockedOut ?? 0,
+            elapsedSeconds: this.vaultElapsedSeconds,
+            completedPartA: true,
+          });
+          this.cachedAct2Telemetry = null;
+          if (document.pointerLockElement === this.renderer.domElement) {
+            document.exitPointerLock?.();
+          }
+          this.emitTelemetry();
+        },
+        onEnterArenaTunnel: () => {
+          this.enterArenaServiceTunnel('vault');
+        },
+        onAscendToCampusRoof: () => {
+          this.devTeleportCampusAnnexRoof();
+        },
+        onRosaStateChange: (patch) => {
+          setRosaStateInSave(patch);
+          this.cachedAct2Telemetry = null;
+          this.emitTelemetry();
+        },
+        onRosaStrayHit: () => {
+          this.showTutorialToast("That's not who she is.", 3.2);
+          const cp = loadStorySave()?.checkpoint ?? 'mission7_part_b_cleaners';
+          const sp = this.theVault?.getRoomCheckpointSpawn(cp) ?? this.theVault?.getRoomSpawnWorldPos('r_cleaners_wing');
+          if (sp) {
+            this.playerController.teleportTo(sp.x, sp.y, sp.z, Math.PI);
+          }
+          this.emitTelemetry();
+        },
+        onPersonalPodChoiceStart: () => {
+          this.vaultPersonalPodChoiceOpen = true;
+          if (document.pointerLockElement === this.renderer.domElement) {
+            document.exitPointerLock?.();
+          }
+          this.emitTelemetry();
+        },
+        onFinalLogStart: () => {
+          if (document.pointerLockElement === this.renderer.domElement) {
+            document.exitPointerLock?.();
+          }
+          this.emitTelemetry();
+        },
+        onFinalLogComplete: () => {
+          setVesselRevealedInSave(true);
+          this.cachedAct2Telemetry = null;
+          this.showTutorialToast('GEN-LOG-12 complete · HALO vessel protocol recorded.', 4.5);
+          this.emitTelemetry();
+        },
+        onPodInspected: (podId) => {
+          recordVaultPodInspectedInSave(podId);
+          this.emitTelemetry();
+        },
+        onPartBEndingComplete: () => {
+          const tel = this.theVault?.getTelemetry();
+          updateVaultProgressInSave({
+            checkpoint: 'mission7_part_b_sub30',
+            discardsCalmed: tel?.discardsCalmed ?? 0,
+            discardsKnockedOut: tel?.discardsKnockedOut ?? 0,
+            elapsedSeconds: this.vaultElapsedSeconds,
+            completedPartB: true,
+          });
+          this.cachedAct2Telemetry = null;
+          if (document.pointerLockElement === this.renderer.domElement) {
+            document.exitPointerLock?.();
+          }
+          this.emitTelemetry();
+        },
+        onHollowCalmed: () => {
+          setHollowCalmedInSave(true);
+          this.cachedAct2Telemetry = null;
+          this.emitTelemetry();
+        },
+        onMemoriesExplained: () => {
+          setMemoriesExplainedInSave(true);
+          this.cachedAct2Telemetry = null;
+          this.emitTelemetry();
+        },
+        onHaleReturnChoiceStart: () => {
+          this.vaultHaleReturnChoiceOpen = true;
+          if (document.pointerLockElement === this.renderer.domElement) {
+            document.exitPointerLock?.();
+          }
+          this.emitTelemetry();
+        },
+        onAscentComplete: () => {
+          this.startMission7RooftopEnding();
+        },
+        onCameraShake: (amount) => {
+          this.thirdPersonCam.addShake(amount);
+        },
+        getSparedAllies: () => getSparedAllies(loadStorySave() ?? undefined) as HeroId[],
+        getHaleConfession: () => loadStorySave()?.haleConfession ?? null,
+        getHollowDamageScale: () => {
+          const orderLen = loadStorySave()?.bossOrder?.length ?? 0;
+          const mults = BALANCE.bossOrder.damageMultipliers;
+          return mults[Math.min(mults.length - 1, Math.max(0, orderLen))] ?? 1.0;
+        },
+      },
+      {
+        flashlightOn: save.vaultFlashlightOn,
+        logsFound: save.vaultLogsFound,
+        calmedFirstDiscard: save.calmedFirstDiscard,
+        observationChoiceMade: save.observationRoomTone !== null,
+        sawArenaScratches: save.sawArenaScratches,
+        sawD00Cradle: save.sawD00Cradle,
+        sawFrostedHand: save.sawFrostedHand,
+        rosaCalmed: save.rosaCalmed,
+        rosaHurt: save.rosaHurt,
+        rosaTerminalRevealed: save.rosaTerminalRevealed,
+        vesselRevealed: save.vesselRevealed,
+        personalPodToneMade: save.personalPodTone !== null,
+        hollowCalmed: save.hollowCalmed,
+        memoriesExplained: save.memoriesExplained,
+        postMissionSafe: save.vaultPostMissionSafe,
+      },
+      this.sound.isMuted(),
+    );
+
+    const startPos =
+      initialSublevel !== undefined
+        ? this.theVault.getSublevelSpawnWorldPos(initialSublevel)
+        : new THREE.Vector3(VAULT_ORIGIN.x, VAULT_ORIGIN.y + 0.25, VAULT_ORIGIN.z + 5.5);
+    this.playerController.teleportTo(startPos.x, startPos.y, startPos.z, Math.PI);
+    this.thirdPersonCam.yaw = Math.PI;
+    this.thirdPersonCam.pitch = 0.22;
+    this.vaultLastFlightAllowed = false;
+    this.vaultElapsedSeconds = 0;
+    this.theVault.setSealedDoorsUnlocked(this.devSealedDoorsUnlocked);
+    this.abilityManager.flight.setFlightLocked('Low ceilings. Flight disabled.', this.abilityContext);
+    this.gameMode = 'mission7_part_a';
+    this.applyWorldVisibilityForMode('mission7_part_a');
+    this.emitTelemetry();
+  }
+
+  public exitTheVault(): void {
+    this.disposeTheVault();
+    this.startOpenWorld(true);
+    this.playerController.teleportTo(
+      this.vaultReturnCityPos.x,
+      this.vaultReturnCityPos.y,
+      this.vaultReturnCityPos.z,
+      this.vaultReturnCityPos.yaw,
+    );
+    this.emitTelemetry();
+  }
+
+  public devJumpToVaultSublevel(sub: VaultSublevelJumpId): void {
+    if (this.gameMode !== 'mission7_part_a' || !this.theVault) {
+      this.enterTheVault(sub);
+      return;
+    }
+    const pos = this.theVault.getSublevelSpawnWorldPos(sub);
+    if (sub !== -15) {
+      this.abilityManager.flight.setFlightLocked('Low ceilings. Flight disabled.', this.abilityContext);
+    }
+    this.playerController.teleportTo(pos.x, pos.y, pos.z, Math.PI);
+    this.emitTelemetry();
+  }
+
+  public enterTheVaultPartB(roomId?: VaultSkeletonRoomId): void {
+    this.enterTheVault(-20);
+    if (!this.theVault) return;
+    this.theVault.startPartBDirect(!roomId);
+    if (roomId) {
+      const pos = this.theVault.getRoomSpawnWorldPos(roomId);
+      const flightOk = roomId === 'r_lower_atrium';
+      this.abilityManager.flight.setFlightLocked(
+        flightOk ? null : 'Low ceilings. Flight disabled.',
+        this.abilityContext,
+      );
+      this.playerController.teleportTo(pos.x, pos.y, pos.z, Math.PI);
+      this.thirdPersonCam.yaw = Math.PI;
+    }
+    this.emitTelemetry();
+  }
+
+  public devJumpToVaultRoom(roomId: VaultSkeletonRoomId): void {
+    if (this.gameMode !== 'mission7_part_a' || !this.theVault) {
+      this.enterTheVault(-20);
+    }
+    if (!this.theVault) return;
+    this.theVault.startPartBDirect(false);
+    const pos = this.theVault.getRoomSpawnWorldPos(roomId);
+    const flightOk = roomId === 'r_lower_atrium';
+    this.abilityManager.flight.setFlightLocked(
+      flightOk ? null : 'Low ceilings. Flight disabled.',
+      this.abilityContext,
+    );
+    this.playerController.teleportTo(pos.x, pos.y, pos.z, Math.PI);
+    this.thirdPersonCam.yaw = Math.PI;
+    this.emitTelemetry();
+  }
+
+  public devPlayVaultFinalLog(): void {
+    if (this.gameMode !== 'mission7_part_a' || !this.theVault) {
+      this.enterTheVaultPartB('r_discard_archive');
+    }
+    this.theVault?.playFinalLogNow();
+    this.emitTelemetry();
+  }
+
+  public devToggleVaultRosaState(): void {
+    if (this.gameMode !== 'mission7_part_a' || !this.theVault) {
+      this.enterTheVaultPartB('r_cleaners_wing');
+    }
+    const next = this.theVault?.toggleRosaState();
+    this.showTutorialToast(`Rosa (D-03) state: ${next ?? 'unknown'}`, 2.6);
+    this.emitTelemetry();
+  }
+
+  public devToggleVaultShowAllPodNotes(): void {
+    if (this.gameMode !== 'mission7_part_a' || !this.theVault) {
+      this.enterTheVaultPartB('r_discard_archive');
+    }
+    const on = this.theVault?.toggleShowAllPodNotes();
+    this.showTutorialToast(`Pod note beacons: ${on ? 'ON' : 'OFF'}`, 2.4);
+    this.emitTelemetry();
+  }
+
+  public devSetKaiChoice(outcome: 'spared' | 'absorbed'): void {
+    setHeroChoiceInSave('kai', outcome);
+    this.cachedAct2Telemetry = null;
+    this.showTutorialToast(`Kai (Hollow) set to: ${outcome.toUpperCase()}`, 2.6);
+    this.emitTelemetry();
+  }
+
+  public enterTheVaultPartC(
+    phase: 'chamber' | 'phase1' | 'phase2' | 'phase3' | 'touch' | 'ascent' = 'chamber',
+  ): void {
+    this.rooftopEndingActive = false;
+    this.disposeRooftopMark();
+    this.enterTheVault(-20);
+    if (!this.theVault) return;
+    this.theVault.startPartCDirect(phase);
+    const sp =
+      phase === 'ascent'
+        ? BALANCE.vaultPartC.ascentCabPos
+        : BALANCE.vaultPartC.entrySpawnPos;
+    const wx = VAULT_ORIGIN.x + sp.x;
+    const wy = VAULT_ORIGIN.y + sp.y;
+    const wz = VAULT_ORIGIN.z + sp.z;
+    this.playerController.teleportTo(wx, wy, wz, Math.PI);
+    this.thirdPersonCam.yaw = Math.PI;
+    this.emitTelemetry();
+  }
+
+  public startMission7RooftopEnding(): void {
+    const tel = this.theVault?.getTelemetry();
+    completeMission7InSave(this.vaultElapsedSeconds);
+    if (tel) {
+      updateVaultProgressInSave({
+        checkpoint: 'mission7_part_c_rooftop',
+        discardsCalmed: tel.discardsCalmed,
+        discardsKnockedOut: tel.discardsKnockedOut,
+        elapsedSeconds: this.vaultElapsedSeconds,
+      });
+    }
+    this.disposeTheVault();
+    this.startOpenWorld(true);
+    const rt = BALANCE.vaultPartC.rooftop;
+    this.abilityManager.flight.setFlightLocked(null, this.abilityContext);
+    this.playerController.teleportTo(
+      rt.playerSpawnPos.x,
+      rt.playerSpawnPos.y,
+      rt.playerSpawnPos.z,
+      Math.PI * 0.5,
+    );
+    this.thirdPersonCam.yaw = Math.PI * 0.5;
+    this.thirdPersonCam.pitch = 0.14;
+    this.atmosphere.setTimeOfDay(22.2, true);
+    this.atmosphere.setLocalRooftopRain(true);
+
+    this.disposeRooftopMark();
+    this.rooftopMarkObj = buildRooftopMarkFigure();
+    this.rooftopMarkObj.group.position.set(rt.markPos.x, rt.markPos.y, rt.markPos.z);
+    this.rooftopMarkObj.group.rotation.y = Math.PI * 0.5;
+    this.scene.add(this.rooftopMarkObj.group);
+
+    this.openWorldComms = toDialogueLineState(HALE_ROOFTOP_MARK_LINE);
+    this.openWorldCommsTimer = HALE_ROOFTOP_MARK_LINE.commsDurationSec ?? 6.0;
+    this.dialogueAudioAdapter?.playLine(this.openWorldComms);
+    this.sound.playThunder();
+
+    this.rooftopEndingActive = true;
+    this.rooftopEndingStage = 'mark';
+    this.rooftopEndingTimer = 0;
+    this.rooftopThunderTimer = rt.thunderIntervalSec;
+    this.cachedAct2Telemetry = null;
+    if (document.pointerLockElement === this.renderer.domElement) {
+      document.exitPointerLock?.();
+    }
+    this.emitTelemetry();
+  }
+
+  public dismissMission7RooftopEnding(): void {
+    this.rooftopEndingActive = false;
+    this.rooftopEndingTimer = 0;
+    this.disposeRooftopMark();
+    this.atmosphere.setLocalRooftopRain(false);
+    this.atmosphere.setTimeOfDayLock(null);
+    this.emitTelemetry();
+  }
+
+  public devStartMission7PartC(
+    phase: 'chamber' | 'phase1' | 'phase2' | 'phase3' | 'touch' | 'ascent' = 'chamber',
+  ): void {
+    this.enterTheVaultPartC(phase);
+  }
+
+  public devSetHollowAgitation(value: number): void {
+    if (this.gameMode !== 'mission7_part_a' || !this.theVault) {
+      this.enterTheVaultPartC('phase1');
+    }
+    this.theVault?.setHollowAgitation(value);
+    this.emitTelemetry();
+  }
+
+  public devSetHaleConfession(choice: HaleConfessionChoice | null): void {
+    setHaleConfessionInSave(choice);
+    this.cachedAct2Telemetry = null;
+    this.showTutorialToast(`Hale confession set to: ${choice ?? 'none'}`, 2.4);
+    this.emitTelemetry();
+  }
+
+  public devToggleRosaCalmed(): void {
+    if (this.gameMode === 'mission7_part_a' && this.theVault) {
+      const next = this.theVault.toggleRosaCalmedFlag();
+      setRosaStateInSave({ calmed: next });
+      this.showTutorialToast(`rosaCalmed: ${next ? 'TRUE' : 'FALSE'}`, 2.4);
+    } else {
+      const cur = Boolean(loadStorySave()?.rosaCalmed);
+      setRosaStateInSave({ calmed: !cur });
+      this.showTutorialToast(`rosaCalmed: ${!cur ? 'TRUE' : 'FALSE'}`, 2.4);
+    }
+    this.cachedAct2Telemetry = null;
+    this.emitTelemetry();
+  }
+
+  public devSetHeroChoiceForTest(
+    heroId: 'drake' | 'emily' | 'kai' | 'brian',
+    outcome: 'spared' | 'absorbed',
+  ): void {
+    setHeroChoiceInSave(heroId, outcome);
+    this.cachedAct2Telemetry = null;
+    this.showTutorialToast(`${heroId.toUpperCase()} set to ${outcome.toUpperCase()}`, 2.2);
+    this.emitTelemetry();
+  }
+
+  public devSpawnTrainingYardDiscard(kind: VaultDiscardKind): void {
+    if (this.gameMode !== 'training_yard') {
+      this.enterTrainingYard();
+    }
+    const off = BALANCE.vault.trainingYardSpawnOffset;
+    const pos = new THREE.Vector3(
+      this.playerController.position.x + off.x,
+      this.playerController.position.y,
+      this.playerController.position.z + off.z,
+    );
+    const entity = new VaultDiscardEntity({
+      id: `ty_discard_${kind}_${Date.now()}`,
+      kind,
+      roomId: 'training_yard',
+      position: pos,
+      patrolPoints: [pos.clone().add(new THREE.Vector3(-4, 0, 0)), pos.clone().add(new THREE.Vector3(4, 0, 0))],
+    });
+    this.trainingYard.root.add(entity.root);
+    this.trainingYardDiscards.push(entity);
+    this.showTutorialToast(`Spawned ${kind.toUpperCase()} Discard in Training Yard`, 2.8);
+    this.emitTelemetry();
+  }
+
+  public devToggleVaultDiscardAi(): void {
+    if (!this.theVault) return;
+    this.theVault.setDiscardAiEnabled(!this.theVault.getDiscardAiEnabled());
+    this.emitTelemetry();
+  }
+
+  public devToggleVaultDiscardDebug(): void {
+    if (!this.theVault) return;
+    this.theVault.setShowDiscardDebug(!this.theVault.getShowDiscardDebug());
+    this.emitTelemetry();
+  }
+
+  public devToggleVaultNoiseMeter(): void {
+    this.vaultNoiseForceShow = !this.vaultNoiseForceShow;
+    this.emitTelemetry();
+  }
+
+  public devGiveOrRemoveVaultLogs(giveAll: boolean): void {
+    setAllVaultLogsInSave(giveAll ? VAULT_ALL_AUDIO_LOGS.map((l) => l.id) : []);
+    this.cachedAct2Telemetry = null;
+    this.showTutorialToast(giveAll ? 'All 12 GENESIS Logs granted.' : 'All GENESIS Logs cleared.', 2.6);
+    this.emitTelemetry();
+  }
+
+  public devCalmAllVaultDiscards(): void {
+    this.theVault?.calmAllInCurrentRoom();
+    this.emitTelemetry();
+  }
+
+  public devKnockOutAllVaultDiscards(): void {
+    this.theVault?.knockOutAllInCurrentRoom();
+    this.emitTelemetry();
   }
 
   public enterHalesHideout(): void {
+    if (this.gameMode === 'open_world') {
+      this.nestReturnCityPos = {
+        x: this.playerController.position.x,
+        y: Math.max(0.25, this.playerController.position.y),
+        z: this.playerController.position.z,
+        yaw: this.playerController.facingYaw,
+      };
+    }
     this.sound.unlock();
     this.sound.playUiToggle();
     this.setPaused(false);
@@ -2610,30 +4128,62 @@ export class PhonixEngine {
     this.openWorldActivities.cancelFlightChallenge();
     this.abilityManager.flight.deactivate(this.abilityContext);
     this.abilityManager.flight.setFlightLocked(
-      "Ceilings too low underground in Hale's Hideout",
+      'Ceilings too low underground in THE NEST',
       this.abilityContext,
     );
     this.applyUnlockedPowersFromSave(true);
     this.applySavedUpgrades(true);
 
     const { firstVisit, save: hideoutSave } = markHideoutVisitedInSave();
-    this.heroPowers.syncChoices(hideoutSave.choices.heroes);
-    this.halesHideout.setDrakeOutcome(hideoutSave.choices.heroes['drake'] ?? null);
-    this.halesHideout.setEmilyOutcome(
+    const shouldPlayConfession = hideoutSave.vaultFragments.length >= 4 && !hideoutSave.confessionShown;
+
+    this.heroPowers.syncChoices(hideoutSave.choices.heroes, hideoutSave.equippedLoadout);
+    this.emberRebirth.visible = Boolean(hideoutSave.rebirthUnlocked);
+    this.emberRebirth.syncAbsorbedHeroCount(this.heroPowers.getAbsorbedCount());
+
+    const hideout = this.ensureHalesHideout();
+    hideout.setTimeOfDay(hideoutSave.nestTimeOfDay ?? BALANCE.nest.morningResetTime);
+    hideout.setDayCyclePaused(Boolean(hideoutSave.nestDayCyclePaused));
+    hideout.setToneCounts(hideoutSave.toneCounts);
+    hideout.setHaleConfession(hideoutSave.haleConfession);
+    hideout.setMemoryWallCount(hideoutSave.memoryWallItems.length);
+    hideout.syncGenomeHelix(hideoutSave.choices.heroes, hideoutSave.wokenGenomeStrands);
+    for (const heroKey of Object.keys(hideoutSave.choices.heroes)) {
+      if (!hideoutSave.wokenGenomeStrands.includes(heroKey)) {
+        markGenomeStrandWokenInSave(heroKey);
+      }
+    }
+    hideout.setDrakeOutcome(hideoutSave.choices.heroes['drake'] ?? null);
+    hideout.setEmilyOutcome(
       hideoutSave.choices.heroes['emily'] ?? null,
       hideoutSave.act2Completed.includes('blinkstorm'),
     );
-    this.halesHideout.setKaiOutcome(
+    hideout.setKaiOutcome(
       hideoutSave.choices.heroes['kai'] ?? null,
       hideoutSave.act2Completed.includes('hollow_city'),
     );
+    hideout.setBrianOutcome(
+      hideoutSave.choices.heroes['brian'] ?? null,
+      hideoutSave.act2Completed.includes('zero_second'),
+    );
+    hideout.setEmilyNestScar(Boolean(hideoutSave.emilyNestScar));
+    hideout.queueIgniteLesson(
+      Boolean(hideoutSave.rebirthUnlocked && !hideoutSave.igniteLearned),
+    );
+    hideout.setPostVaultFirstVisitPending(
+      Boolean(hideoutSave.vaultMission7Complete && !hideoutSave.halePostVaultFirstVisitShown),
+    );
+    hideout.onPostVaultFirstVisitShown = () => {
+      markHalePostVaultFirstVisitInSave();
+      this.cachedAct2Telemetry = null;
+    };
     this.collisionWorld.setTerrainHeightFn(() => 0);
     this.dynamicObjects.setWorldBounds(HIDEOUT_WORLD_BOUNDS);
     this.playerController.setWorldBounds(HIDEOUT_WORLD_BOUNDS);
 
     this.gameMode = 'hales_hideout';
     this.applyWorldVisibilityForMode('hales_hideout');
-    this.halesHideout.setActive(true, firstVisit);
+    hideout.setActive(true, firstVisit && !shouldPlayConfession);
 
     this.playerController.setSpawnPoint(
       HIDEOUT_SPAWN_POS.x,
@@ -2647,15 +4197,23 @@ export class PhonixEngine {
       HIDEOUT_SPAWN_POS.z,
       HIDEOUT_SPAWN_YAW,
     );
-    this.playerController.setCutsceneLock(firstVisit, false);
+    if (shouldPlayConfession) {
+      markConfessionShownInSave(true);
+      this.playerController.teleportTo(-2.6, 0.25, 0.8, Math.PI);
+      hideout.startConfession();
+      this.playerController.setCutsceneLock(true, false);
+    } else {
+      this.playerController.setCutsceneLock(firstVisit, false);
+    }
     this.thirdPersonCam.resetBehind(HIDEOUT_SPAWN_YAW, this.playerController.position);
     this.lastHideoutCutsceneCam = undefined;
+    this.cachedAct2Telemetry = null;
     this.emitTelemetry();
   }
 
   public exitHalesHideoutToCity(): void {
     this.sound.playUiToggle();
-    this.halesHideout.setActive(false, false);
+    this.disposeHalesHideout();
     this.isHideoutOverlayOpen = false;
     this.keyEHeld = false;
     this.touchHoldInteract = false;
@@ -2669,32 +4227,65 @@ export class PhonixEngine {
     this.cityMissionMarkers.resetEntryCooldown(3.0);
     this.act2Landmarks.resetEntryCooldown(2.4);
 
+    const ret = this.nestReturnCityPos;
     this.gameMode = 'open_world';
     this.applyWorldVisibilityForMode('open_world');
-    this.playerController.setSpawnPoint(-88.5, 0.25, 56, Math.PI * 0.5);
-    this.playerController.teleportTo(-88.5, 0.25, 56, Math.PI * 0.5);
-    this.worldStream.prewarmAround(-88.5, 56);
-    this.thirdPersonCam.resetBehind(Math.PI * 0.5, this.playerController.position);
+    this.playerController.setSpawnPoint(ret.x, ret.y, ret.z, ret.yaw);
+    this.playerController.teleportTo(ret.x, ret.y, ret.z, ret.yaw);
+    this.worldStream.prewarmAround(ret.x, ret.z);
+    this.thirdPersonCam.resetBehind(ret.yaw, this.playerController.position);
+    this.cachedAct2Telemetry = null;
     this.emitTelemetry();
   }
 
   private handleHideoutStationAction(station: HideoutStationId): void {
+    const hideout = this.halesHideout;
+    if (!hideout) return;
     if (station === 'exit_city') {
       this.exitHalesHideoutToCity();
       return;
     }
+    if (station === 'rest_cot') {
+      hideout.triggerRestMorningSkip();
+      setNestTimeOfDayInSave(BALANCE.nest.morningResetTime);
+      this.playerController.revive();
+      this.emberRebirth.endBurnout();
+      this.emberRebirth.fillFull();
+      this.playerCharacter.setBurnoutState(false, this.atmosphere.getElapsedTime());
+      this.playerController.setMaxHealth(this.baseMaxHealth);
+      this.sound.playRebirthFlame();
+      this.showTutorialToast('RESTED UNTIL MORNING · Health & Ember Gauge Full · Burnout Cleared.', 4.5);
+      this.cachedAct2Telemetry = null;
+      this.emitTelemetry();
+      return;
+    }
+    if (station === 'reset_dummies') {
+      hideout.resetTrainingDummies();
+      this.sound.playUiClick();
+      this.showTutorialToast('Training Ground dummies reset.', 2.2);
+      this.emitTelemetry();
+      return;
+    }
+    if (station === 'memory_wall') {
+      const save = ensureStorySave();
+      this.sound.playUiClick();
+      this.showTutorialToast(`MEMORY WALL: ${save.memoryWallItems.length} / ${BALANCE.nest.memoryWallCapacity} objects placed.`, 3.5);
+      return;
+    }
     if (station === 'talk_hale') {
       const save = ensureStorySave();
-      this.halesHideout.setDrakeOutcome(save.choices.heroes['drake'] ?? null);
-      this.halesHideout.setEmilyOutcome(
+      hideout.setToneCounts(save.toneCounts);
+      hideout.setHaleConfession(save.haleConfession);
+      hideout.setDrakeOutcome(save.choices.heroes['drake'] ?? null);
+      hideout.setEmilyOutcome(
         save.choices.heroes['emily'] ?? null,
         save.act2Completed.includes('blinkstorm'),
       );
-      this.halesHideout.setKaiOutcome(
+      hideout.setKaiOutcome(
         save.choices.heroes['kai'] ?? null,
         save.act2Completed.includes('hollow_city'),
       );
-      this.halesHideout.startHaleAdvice(
+      hideout.startHaleAdvice(
         save.act2Completed,
         save.collectedKillaFiles.length,
       );
@@ -2702,17 +4293,26 @@ export class PhonixEngine {
       return;
     }
     if (station === 'talk_drake') {
-      this.halesHideout.startDrakeTalk();
+      markResidentMetInSave('drake');
+      hideout.startDrakeTalk();
       this.emitTelemetry();
       return;
     }
     if (station === 'talk_emily') {
-      this.halesHideout.startEmilyTalk();
+      markResidentMetInSave('emily');
+      hideout.startEmilyTalk();
       this.emitTelemetry();
       return;
     }
     if (station === 'talk_kai') {
-      this.halesHideout.startKaiTalk();
+      markResidentMetInSave('kai');
+      hideout.startKaiTalk();
+      this.emitTelemetry();
+      return;
+    }
+    if (station === 'talk_brian') {
+      markResidentMetInSave('brian');
+      hideout.startBrianTalk();
       this.emitTelemetry();
       return;
     }
@@ -2793,6 +4393,7 @@ export class PhonixEngine {
     this.keyEHeld = false;
     this.touchHoldInteract = false;
     this.missionRebirthUsed = false;
+    this.emberRebirth.markEncounterReset();
     this.missionRebirthInvulnTimer = 0;
     this.missionPartARebirthNoticeTimer = 0;
     this.missionGameOver = false;
@@ -2865,6 +4466,7 @@ export class PhonixEngine {
     this.keyQHeld = false;
     this.touchHoldInteract = false;
     this.missionRebirthUsed = false;
+    this.emberRebirth.markEncounterReset();
     this.missionRebirthInvulnTimer = 0;
     this.missionPartARebirthNoticeTimer = 0;
     this.missionGameOver = false;
@@ -2901,14 +4503,18 @@ export class PhonixEngine {
         onCheckpointReached: (cp) => {
           updateStoryCheckpoint(cp, { currentMission: 'mission3' });
         },
-        onChoiceMade: (heroId, outcome) => {
+        onChoiceMade: (heroId, outcome, witnessType, witnessWeight) => {
           const prev = loadStorySave()?.choices.heroes[heroId];
-          const updated = setHeroChoiceInSave(heroId, outcome);
-          this.heroPowers.syncChoices(updated.choices.heroes);
-          this.halesHideout.setDrakeOutcome(updated.choices.heroes['drake'] ?? null);
+          const updated = recordBossDefeatInSave(heroId, outcome, witnessType, witnessWeight);
+          this.heroPowers.syncChoices(updated.choices.heroes, updated.equippedLoadout);
+          this.emberRebirth.syncAbsorbedHeroCount(this.heroPowers.getAbsorbedCount());
+          this.halesHideout?.syncGenomeHelix(updated.choices.heroes);
+          this.halesHideout?.setDrakeOutcome(updated.choices.heroes['drake'] ?? null);
           if (!prev) {
-            this.powerUnlockBannerText = 'PHOENIX CRY UNLOCKED: Press 1.';
-            this.powerUnlockBannerTimer = 6.5;
+            const slotNum = this.heroPowers.getSlotNumberForPower('phoenix_cry');
+            const name = outcome === 'absorbed' ? BALANCE.heroPowers.drake.absorb.name : BALANCE.heroPowers.drake.spare.name;
+            this.powerUnlockBannerText = `${name.toUpperCase()} UNLOCKED: Equipped to slot ${slotNum || 1}. Hold Tab to change your loadout.`;
+            this.powerUnlockBannerTimer = 6.8;
           }
         },
         onMissionComplete: (stats: Mission3CompleteStats) => {
@@ -2929,6 +4535,8 @@ export class PhonixEngine {
           if (!save.act2Completed.includes('dead_air')) {
             toggleAct2MissionCompleteInSave('dead_air');
           }
+          addVaultFragmentInSave('drake_broadcast');
+          this.cachedAct2Telemetry = null;
           void completed;
           this.act2Landmarks.setKlaxonDefeated(true);
           this.cityAdditions.setKlaxonDefeated(true);
@@ -2966,7 +4574,7 @@ export class PhonixEngine {
 
     const owSave = loadStorySave();
     this.heroPowers.syncChoices(owSave?.choices.heroes ?? {});
-    this.halesHideout.setDrakeOutcome(owSave?.choices.heroes['drake'] ?? null);
+    this.halesHideout?.setDrakeOutcome(owSave?.choices.heroes['drake'] ?? null);
     this.act2Landmarks.setKlaxonDefeated(true);
     this.cityAdditions.setKlaxonDefeated(true);
 
@@ -3013,6 +4621,7 @@ export class PhonixEngine {
     this.keyQHeld = false;
     this.touchHoldInteract = false;
     this.missionRebirthUsed = false;
+    this.emberRebirth.markEncounterReset();
     this.missionRebirthInvulnTimer = 0;
     this.missionPartARebirthNoticeTimer = 0;
     this.missionGameOver = false;
@@ -3102,6 +4711,7 @@ export class PhonixEngine {
     this.keyQHeld = false;
     this.touchHoldInteract = false;
     this.missionRebirthUsed = false;
+    this.emberRebirth.markEncounterReset();
     this.missionRebirthInvulnTimer = 0;
     this.missionPartARebirthNoticeTimer = 0;
     this.missionGameOver = false;
@@ -3150,14 +4760,22 @@ export class PhonixEngine {
             storyFlag: { key: 'emilys_vault_data', value: true },
           });
         },
-        onChoiceMade: (heroId, outcome) => {
+        onChoiceMade: (heroId, outcome, witnessType, witnessWeight) => {
           const prev = loadStorySave()?.choices.heroes[heroId];
-          const updated = setHeroChoiceInSave(heroId, outcome);
-          this.heroPowers.syncChoices(updated.choices.heroes);
-          this.halesHideout.setEmilyOutcome(outcome, true);
+          const updated = recordBossDefeatInSave(heroId, outcome, witnessType, witnessWeight);
+          if (outcome === 'spared') {
+            setEmilyNestScarInSave(true);
+            this.halesHideout?.setEmilyNestScar(true);
+          }
+          this.heroPowers.syncChoices(updated.choices.heroes, updated.equippedLoadout);
+          this.emberRebirth.syncAbsorbedHeroCount(this.heroPowers.getAbsorbedCount());
+          this.halesHideout?.syncGenomeHelix(updated.choices.heroes);
+          this.halesHideout?.setEmilyOutcome(outcome, true);
           if (!prev) {
-            this.powerUnlockBannerText = 'FLASHPOINT UNLOCKED: Press 2.';
-            this.powerUnlockBannerTimer = 6.5;
+            const slotNum = this.heroPowers.getSlotNumberForPower('blink_surge');
+            const name = outcome === 'absorbed' ? BALANCE.heroPowers.emily.absorb.name : BALANCE.heroPowers.emily.spare.name;
+            this.powerUnlockBannerText = `${name.toUpperCase()} UNLOCKED: Equipped to slot ${slotNum || 2}. Hold Tab to change your loadout.`;
+            this.powerUnlockBannerTimer = 6.8;
           }
         },
         onMissionComplete: (stats: Mission4CompleteStats) => {
@@ -3175,6 +4793,8 @@ export class PhonixEngine {
           if (!save.act2Completed.includes('blinkstorm')) {
             toggleAct2MissionCompleteInSave('blinkstorm');
           }
+          addVaultFragmentInSave('emily_subject04');
+          this.cachedAct2Telemetry = null;
           this.cityAdditions.setBlinkDefeated(true);
           this.emitTelemetry();
         },
@@ -3241,6 +4861,10 @@ export class PhonixEngine {
           this.mission5LastCheckpoint = cp;
           updateStoryCheckpoint(cp, { currentMission: 'mission5' });
         },
+        onPassphraseBonus: () => {
+          setHollowCityPassphraseBonusInSave(true);
+          this.cachedAct2Telemetry = null;
+        },
         onHandOffToPartB: (stats) => {
           this.startMission5PartB('mission5_part_b_mindscape', stats);
         },
@@ -3254,6 +4878,252 @@ export class PhonixEngine {
       this.playerController.facingYaw,
       this.playerController.position,
     );
+    this.emitTelemetry();
+  }
+
+  public startMission6PartA(
+    checkpoint: StoryCheckpointId = 'mission6_part_a_intro',
+  ): void {
+    this.disposeActiveMission();
+    this.missionGameOver = false;
+    this.keyEHeld = false;
+    this.playerController.revive();
+    this.playerController.setMaxFlightAltitude(320);
+    this.abilityManager.unlockPower('flight');
+    this.abilityManager.unlockPower('telekinesis');
+    this.abilityManager.unlockPower('lightning');
+    this.abilityManager.unlockPower('fire');
+    updateStoryCheckpoint(checkpoint, { currentMission: 'mission6' });
+
+    this.mission6PartA = new Mission6PartAController(
+      this.scene,
+      this.playerController,
+      this.sound,
+      this.collisionWorld,
+      this.particles,
+      this.meridianSkyway,
+      {
+        onShakeCamera: (amount) => this.thirdPersonCam.addShake(amount),
+        onCheckpointReached: (cp) => {
+          updateStoryCheckpoint(cp, { currentMission: 'mission6' });
+        },
+        onDamagePlayer: (amount, knockDir) => {
+          if (this.isInvincible) return;
+          this.playerController.health = Math.max(0, this.playerController.health - amount);
+          this.playerController.velocity.addScaledVector(knockDir, 18);
+          this.thirdPersonCam.addShake(0.32);
+          if (this.playerController.health <= 0) {
+            this.handleMissionHealthDepleted();
+          }
+        },
+      },
+      checkpoint,
+    );
+
+    this.gameMode = 'mission6_part_a';
+    this.applyWorldVisibilityForMode('mission6_part_a');
+    this.abilityManager.flight.activate(this.abilityContext);
+    this.thirdPersonCam.resetBehind(
+      this.playerController.facingYaw,
+      this.playerController.position,
+    );
+    this.emitTelemetry();
+  }
+
+  public startMission6PartB(
+    checkpoint: StoryCheckpointId = 'mission6_part_b_boss',
+    lastBossOverride?: BossOrderEntry | null,
+    defeatedBeforeOverride?: number,
+  ): void {
+    this.disposeActiveMission();
+    this.missionGameOver = false;
+    this.keyEHeld = false;
+    this.keyQHeld = false;
+    this.mission6LastCheckpoint = checkpoint;
+    this.playerController.revive();
+    this.playerController.setMaxFlightAltitude(320);
+    this.abilityManager.unlockPower('flight');
+    this.abilityManager.unlockPower('telekinesis');
+    this.abilityManager.unlockPower('lightning');
+    this.abilityManager.unlockPower('fire');
+    this.emberRebirth.visible = true;
+    this.emberRebirth.deferBurnout = true;
+    updateStoryCheckpoint(checkpoint, { currentMission: 'mission6' });
+
+    // Pin chunks around the Skyway Bridge & West Headland toll plaza so nothing pops in/out
+    this.worldStream.pinArea(-580, 620, 480);
+
+    const partB = new Mission6PartBController(
+      this.scene,
+      this.collisionWorld,
+      this.meridianSkyway,
+      this.playerController,
+      this.sound,
+      this.particles,
+      this.sungaze,
+      {
+        onShakeCamera: (amount) => this.thirdPersonCam.addShake(amount),
+        onCheckpointReached: (cp) => {
+          this.mission6LastCheckpoint = cp;
+          updateStoryCheckpoint(cp, { currentMission: 'mission6' });
+        },
+        onDamagePlayer: (amount, knockDir) => {
+          if (
+            this.isInvincible ||
+            this.missionRebirthInvulnTimer > 0 ||
+            this.missionGameOver ||
+            this.mission6PartB?.isInputBlocked()
+          ) {
+            return;
+          }
+          this.playerController.health = Math.max(0, this.playerController.health - amount);
+          this.playerController.velocity.addScaledVector(knockDir, 18);
+          this.thirdPersonCam.addShake(0.32);
+          if (this.playerController.health <= 0) {
+            this.handleMissionHealthDepleted();
+          }
+        },
+        onAddEmberFill: (units) => {
+          this.emberRebirth.addFill(units);
+        },
+        onForceFillEmber: () => {
+          this.emberRebirth.fillFull();
+        },
+        isEmberFull: () => this.emberRebirth.isFull(),
+        onBeginSyncFlare: () => {
+          this.emberRebirth.beginScriptedSyncFlare();
+        },
+        onEndSyncFlare: () => {
+          this.emberRebirth.endScriptedFlareTime();
+        },
+        isPlayerParrying: () => this.combat.isGuarding(),
+        onParrySuccess: () => {
+          this.emberRebirth.addFill(BALANCE.mission6PartB.phase1ParryEmberFill);
+          this.sound.playGuardDeflect();
+        },
+        onChoiceMade: (heroId, outcome, witnessType, witnessWeight) => {
+          const prev = loadStorySave()?.choices.heroes[heroId];
+          const updated = recordBossDefeatInSave(heroId, outcome, witnessType, witnessWeight);
+          this.heroPowers.syncChoices(updated.choices.heroes, updated.equippedLoadout);
+          this.emberRebirth.syncAbsorbedHeroCount(this.heroPowers.getAbsorbedCount());
+          this.halesHideout?.syncGenomeHelix(updated.choices.heroes);
+          this.halesHideout?.setBrianOutcome(outcome, true);
+          if (!prev) {
+            const slotNum = this.heroPowers.getSlotNumberForPower('zero_freeze');
+            const name =
+              outcome === 'absorbed'
+                ? BALANCE.heroPowers.brian.absorb.name
+                : BALANCE.heroPowers.brian.spare.name;
+            this.powerUnlockBannerText = `${name.toUpperCase()} UNLOCKED: Equipped to slot ${slotNum || 4}. Hold Tab to change your loadout.`;
+            this.powerUnlockBannerTimer = 7.0;
+            if (
+              outcome === 'spared' &&
+              !this.sonicBoomTutorialShown &&
+              this.heroPowers.hasBothAfterburnAndPhoenixCry()
+            ) {
+              this.sonicBoomTutorialShown = true;
+              this.showTutorialToast(MISSION6B_LINES.sonicBoomTutorial, 6.0);
+            }
+          }
+        },
+        onMissionComplete: (stats) => {
+          const save = ensureStorySave();
+          this.emberRebirth.flushDeferredBurnout();
+          updateStoryCheckpoint('open_world', {
+            currentMission: 'open_world',
+            openWorldUnlocked: true,
+            skywayBridgeStatus: 'closed',
+            mission6Stats: {
+              elapsedSeconds: stats.elapsedSeconds,
+              parries: stats.parries,
+              choice: stats.choice,
+            },
+          });
+          if (!save.act2Completed.includes('zero_second')) {
+            toggleAct2MissionCompleteInSave('zero_second');
+          }
+          addVaultFragmentInSave('brian_manifest');
+          collectKillaFileInSave('kf-brian-manifest', 0);
+          this.meridianSkyway.restoreBridgeAndTraffic();
+          this.worldStream.clearPin();
+          this.devRunSkywayValidator();
+          this.devRunWorldValidator();
+          this.bridgeReopenTimer = BALANCE.mission6PartB.bridgeReopenDelaySec;
+          this.act2Landmarks.setTempoDefeated(true, false);
+          this.cachedAct2Telemetry = null;
+          this.emitTelemetry();
+        },
+      },
+      checkpoint,
+      lastBossOverride,
+      defeatedBeforeOverride,
+    );
+    this.mission6PartB = partB;
+    this.collisionWorld.setTerrainHeightFn((x, z) => partB.getGroundHeight(x, z));
+
+    this.gameMode = 'mission6_part_b';
+    this.applyWorldVisibilityForMode('mission6_part_b');
+    this.thirdPersonCam.resetBehind(
+      this.playerController.facingYaw,
+      this.playerController.position,
+    );
+    this.emitTelemetry();
+  }
+
+  public completeMission6ToCity(): void {
+    this.sound.unlock();
+    this.sound.playUiToggle();
+    this.setPaused(false);
+    this.missionGameOver = false;
+    this.disposeActiveMission();
+    this.isMapOpen = false;
+    this.isCustomizeOpen = false;
+    this.isHideoutOverlayOpen = false;
+    this.keyEHeld = false;
+    this.keyQHeld = false;
+    this.touchHoldInteract = false;
+
+    const owSave = loadStorySave();
+    this.heroPowers.syncChoices(owSave?.choices.heroes ?? {}, owSave?.equippedLoadout);
+    this.emberRebirth.syncAbsorbedHeroCount(this.heroPowers.getAbsorbedCount());
+    this.halesHideout?.setDrakeOutcome(owSave?.choices.heroes['drake'] ?? null);
+    this.halesHideout?.setEmilyOutcome(
+      owSave?.choices.heroes['emily'] ?? null,
+      Boolean(owSave?.act2Completed.includes('blinkstorm')),
+    );
+    this.halesHideout?.setKaiOutcome(
+      owSave?.choices.heroes['kai'] ?? null,
+      Boolean(owSave?.act2Completed.includes('hollow_city')),
+    );
+    this.halesHideout?.setBrianOutcome(owSave?.choices.heroes['brian'] ?? null, true);
+    this.act2Landmarks.setTempoDefeated(
+      true,
+      owSave?.skywayBridgeStatus === 'reopened',
+    );
+    this.meridianSkyway.setTrafficVisible(true);
+
+    this.collisionWorld.setTerrainHeightFn(getTerrainHeight);
+    this.dynamicObjects.setWorldBounds(WORLD_COUNTRY_BOUNDS);
+    this.playerController.setWorldBounds(WORLD_COUNTRY_BOUNDS);
+    this.playerController.setCutsceneLock(false, false);
+    this.applyUnlockedPowersFromSave(true);
+    this.applySavedUpgrades(false);
+    this.abilityManager.flight.setFlightLocked(null, this.abilityContext);
+    this.cityMissionMarkers.resetEntryCooldown(2.8);
+    this.act2Landmarks.resetEntryCooldown(2.8);
+
+    const endPos = new THREE.Vector3();
+    const endFwd = new THREE.Vector3();
+    const endRight = new THREE.Vector3();
+    this.meridianSkyway.sampleAt(SKYWAY_BRIDGE_T_END, endPos, endFwd, endRight);
+    const yaw = Math.atan2(endFwd.x, endFwd.z);
+
+    this.gameMode = 'open_world';
+    this.applyWorldVisibilityForMode('open_world');
+    this.playerController.setSpawnPoint(endPos.x, endPos.y + 0.35, endPos.z, yaw);
+    this.playerController.teleportTo(endPos.x, endPos.y + 0.35, endPos.z, yaw);
+    this.thirdPersonCam.resetBehind(yaw, this.playerController.position);
+    this.interactiveWorld.showBanner(MISSION6B_LINES.tickerClosed, 6.0);
     this.emitTelemetry();
   }
 
@@ -3299,14 +5169,17 @@ export class PhonixEngine {
           this.mission5LastCheckpoint = cp;
           updateStoryCheckpoint(cp, { currentMission: 'mission5' });
         },
-        onChoiceMade: (heroId, outcome) => {
+        onChoiceMade: (heroId, outcome, witnessType, witnessWeight) => {
           const prev = loadStorySave()?.choices.heroes[heroId];
-          const updated = setHeroChoiceInSave(heroId, outcome);
-          this.heroPowers.syncChoices(updated.choices.heroes);
-          this.halesHideout.setKaiOutcome(outcome, true);
+          const updated = recordBossDefeatInSave(heroId, outcome, witnessType, witnessWeight);
+          this.heroPowers.syncChoices(updated.choices.heroes, updated.equippedLoadout);
+          this.emberRebirth.syncAbsorbedHeroCount(this.heroPowers.getAbsorbedCount());
+          this.halesHideout?.syncGenomeHelix(updated.choices.heroes);
+          this.halesHideout?.setKaiOutcome(outcome, true);
           if (!prev) {
-            this.powerUnlockBannerText =
-              'EMBER LINK UNLOCKED: Press 3 while aiming at an enemy.';
+            const slotNum = this.heroPowers.getSlotNumberForPower('hollow_pulse');
+            const name = outcome === 'absorbed' ? BALANCE.heroPowers.kai.absorb.name : BALANCE.heroPowers.kai.spare.name;
+            this.powerUnlockBannerText = `${name.toUpperCase()} UNLOCKED: Equipped to slot ${slotNum || 3}. Hold Tab to change your loadout.`;
             this.powerUnlockBannerTimer = 7.0;
           }
         },
@@ -3325,6 +5198,8 @@ export class PhonixEngine {
           if (!save.act2Completed.includes('hollow_city')) {
             toggleAct2MissionCompleteInSave('hollow_city');
           }
+          addVaultFragmentInSave('kai_vault_codes');
+          this.cachedAct2Telemetry = null;
           this.cityAdditions.setMarionetteDefeated(true);
           this.lowellDistrict.setRecoveredCiviliansVisible(true);
           this.emitTelemetry();
@@ -3363,12 +5238,12 @@ export class PhonixEngine {
 
     const owSave = loadStorySave();
     this.heroPowers.syncChoices(owSave?.choices.heroes ?? {});
-    this.halesHideout.setDrakeOutcome(owSave?.choices.heroes['drake'] ?? null);
-    this.halesHideout.setEmilyOutcome(
+    this.halesHideout?.setDrakeOutcome(owSave?.choices.heroes['drake'] ?? null);
+    this.halesHideout?.setEmilyOutcome(
       owSave?.choices.heroes['emily'] ?? null,
       Boolean(owSave?.act2Completed.includes('blinkstorm')),
     );
-    this.halesHideout.setKaiOutcome(owSave?.choices.heroes['kai'] ?? null, true);
+    this.halesHideout?.setKaiOutcome(owSave?.choices.heroes['kai'] ?? null, true);
     this.cityAdditions.setMarionetteDefeated(true);
     this.lowellDistrict.setRecoveredCiviliansVisible(true);
 
@@ -3409,8 +5284,8 @@ export class PhonixEngine {
 
     const owSave = loadStorySave();
     this.heroPowers.syncChoices(owSave?.choices.heroes ?? {});
-    this.halesHideout.setDrakeOutcome(owSave?.choices.heroes['drake'] ?? null);
-    this.halesHideout.setEmilyOutcome(owSave?.choices.heroes['emily'] ?? null, true);
+    this.halesHideout?.setDrakeOutcome(owSave?.choices.heroes['drake'] ?? null);
+    this.halesHideout?.setEmilyOutcome(owSave?.choices.heroes['emily'] ?? null, true);
     this.cityAdditions.setBlinkDefeated(true);
 
     this.collisionWorld.setTerrainHeightFn(getTerrainHeight);
@@ -3439,19 +5314,88 @@ export class PhonixEngine {
   public triggerHeroPowerSlot(slot: number): boolean {
     if (
       this.gameMode !== 'open_world' &&
+      this.gameMode !== 'training_yard' &&
       this.gameMode !== 'mission3_part_b' &&
       this.gameMode !== 'mission4_part_a' &&
       this.gameMode !== 'mission4_part_b' &&
       this.gameMode !== 'mission5_part_a' &&
-      this.gameMode !== 'mission5_part_b'
+      this.gameMode !== 'mission5_part_b' &&
+      this.gameMode !== 'mission6_part_a' &&
+      this.gameMode !== 'mission6_part_b' &&
+      this.gameMode !== 'mission7_part_a'
     ) {
       return false;
     }
 
-    if (slot === 2) {
+    const powerId = this.heroPowers.getPowerIdInSlot(slot);
+    if (!powerId) return false;
+
+    // Fusion window detection: two distinct powers pressed within 1.0s
+    const nowMs = performance.now();
+    const prevPress = this.lastSlotPress;
+    this.lastSlotPress = { powerId, timeMs: nowMs };
+    if (
+      prevPress &&
+      prevPress.powerId !== powerId &&
+      nowMs - prevPress.timeMs <= BALANCE.loadout.fusionWindowSeconds * 1000
+    ) {
+      const fusion = resolveFusion(prevPress.powerId, powerId, this.devFusionsEnabled);
+      if (fusion) {
+        this.lastSlotPress = null;
+        this.fusionBannerText = `FUSION: ${fusion.name.toUpperCase()}`;
+        this.fusionBannerTimer = 3.2;
+        const p = this.playerController.position;
+        this.particles.emitBurst(p.clone().add(new THREE.Vector3(0, 1.2, 0)), 44, 0xf59e0b, 12.0, 0.9, 5, 1.6);
+        this.particles.spawnShockwave(p.clone().add(new THREE.Vector3(0, 0.4, 0)), 0x38bdf8, 1.0, 12.0, 0.55);
+        this.sound.playRebirthFlame();
+        this.thirdPersonCam.addShake(0.45);
+        const dir = new THREE.Vector3();
+        this.thirdPersonCam.camera.getWorldDirection(dir).normalize();
+        if (!this.playerController.isFlying()) {
+          dir.y = 0;
+          dir.normalize();
+        }
+        if (fusion.id === 'dev_solar_blink') {
+          const dest = p.clone().addScaledVector(dir, 14);
+          this.playerController.teleportTo(dest.x, dest.y, dest.z, this.playerController.facingYaw);
+        } else if (fusion.id === 'sonic_boom') {
+          const sb = BALANCE.sonicBoom;
+          const dest = p.clone().addScaledVector(dir, sb.dashDistanceMeters);
+          if (!this.playerController.isFlying()) {
+            dest.y = this.collisionWorld.getTerrainY(dest.x, dest.z) + 0.15;
+          }
+          this.playerController.teleportTo(dest.x, dest.y, dest.z, this.playerController.facingYaw);
+          this.particles.emitBurst(dest.clone().add(new THREE.Vector3(0, 1.1, 0)), 52, 0xfacc15, 16.0, 0.85, 4, 1.8);
+          this.particles.spawnShockwave(dest.clone().add(new THREE.Vector3(0, 0.35, 0)), 0xf97316, 1.0, sb.blastRadiusMeters, 0.55);
+          this.sound.playDrakeRumble();
+          const dmg = sb.damage * this.combat.damageMultiplier;
+          if (this.gameMode === 'mission6_part_b' && this.mission6PartB) {
+            this.mission6PartB.handlePlayerImpact(dest, sb.blastRadiusMeters, dmg);
+          } else {
+            for (const e of this.getActiveHostileEnemies()) {
+              const d = e.position.distanceTo(dest);
+              if (d <= sb.blastRadiusMeters) {
+                e.staggerTimer = Math.max(e.staggerTimer, sb.staggerSeconds);
+                e.onDamage({
+                  targetId: e.id,
+                  amount: dmg,
+                  hitPoint: e.position.clone().add(new THREE.Vector3(0, 1.0, 0)),
+                  direction: e.position.clone().sub(dest).normalize(),
+                  sourceAbility: 'fire',
+                  chainDepth: 0,
+                });
+              }
+            }
+          }
+        }
+        this.emitTelemetry();
+        return true;
+      }
+    }
+
+    if (powerId === 'blink_surge') {
       const forward = new THREE.Vector3();
       this.thirdPersonCam.camera.getWorldDirection(forward).normalize();
-      // Prefer horizontal camera aim when on ground
       if (!this.playerController.isFlying()) {
         forward.y = 0;
         if (forward.lengthSq() < 0.001) {
@@ -3467,15 +5411,47 @@ export class PhonixEngine {
         this.particles,
       );
       if (!res) return false;
-      this.playerController.teleportTo(
-        res.destination.x,
-        res.destination.y,
-        res.destination.z,
-        this.playerController.facingYaw,
-      );
+
+      if (res.isChainPyre) {
+        // BLINK PYRE: chain-teleport up to 3 enemies, exploding at each
+        const alive = this.getActiveHostileEnemies();
+        const targets = alive
+          .filter((e) => e.position.distanceTo(this.playerController.position) <= res.chainRange)
+          .sort((a, b) => a.position.distanceTo(this.playerController.position) - b.position.distanceTo(this.playerController.position))
+          .slice(0, res.maxChains);
+        const dmg = res.damage * this.combat.damageMultiplier;
+        for (const t of targets) {
+          const tp = t.position.clone();
+          this.particles.emitBurst(tp.clone().add(new THREE.Vector3(0, 1.1, 0)), 26, 0x991b1b, 10, 0.65, 2, 1.4);
+          this.particles.spawnShockwave(tp.clone().add(new THREE.Vector3(0, 0.25, 0)), 0xef4444, 0.5, res.blastRadius, 0.45);
+          t.staggerTimer = Math.max(t.staggerTimer, res.stunDuration);
+          t.onDamage({
+            targetId: t.id,
+            amount: dmg,
+            hitPoint: tp.clone().add(new THREE.Vector3(0, 1.0, 0)),
+            direction: new THREE.Vector3(0, 1, 0),
+            sourceAbility: 'fire',
+            chainDepth: 0,
+          });
+          this.playerController.teleportTo(tp.x + 1.2, tp.y, tp.z, this.playerController.facingYaw);
+        }
+        if (targets.length === 0) {
+          this.playerController.teleportTo(res.destination.x, res.destination.y, res.destination.z, this.playerController.facingYaw);
+        }
+      } else {
+        // FLASHPOINT: blink + burning decoy drawing fire
+        if (res.spawnsDecoy) {
+          this.heroPowers.spawnDecoy(res.origin, BALANCE.heroPowers.emily.spare.decoyDurationSeconds);
+        }
+        this.playerController.teleportTo(
+          res.destination.x,
+          res.destination.y,
+          res.destination.z,
+          this.playerController.facingYaw,
+        );
+      }
       this.thirdPersonCam.addShake(res.variant === 'scorched' ? 0.52 : 0.32);
 
-      // Apply vanished-spot flame explosion to enemies / bosses
       const dmg = res.damage * this.combat.damageMultiplier;
       if (this.gameMode === 'mission3_part_b' && this.mission3PartB) {
         this.mission3PartB.handlePlayerImpact(res.origin, res.blastRadius, dmg);
@@ -3486,7 +5462,27 @@ export class PhonixEngine {
       } else if (this.gameMode === 'mission5_part_a' && this.mission5PartA) {
         this.mission5PartA.applyPlayerAttackAt(res.origin, res.blastRadius, dmg);
       } else if (this.gameMode === 'mission5_part_b' && this.mission5PartB) {
-        this.mission5PartB.handlePlayerImpact(res.origin, res.blastRadius, dmg);
+        if (this.mission5PartB.tryPullbackBlink(res.origin)) {
+          this.playerController.teleportTo(
+            res.origin.x,
+            res.origin.y,
+            res.origin.z,
+            this.playerController.facingYaw,
+          );
+          this.showTutorialToast('KAI LATTICE: Blink snapped back!', 2.2);
+        } else {
+          this.mission5PartB.handlePlayerImpact(res.origin, res.blastRadius, dmg);
+        }
+      } else if (this.gameMode === 'mission6_part_a' && this.mission6PartA) {
+        this.mission6PartA.handleFlashpointBlast(res.origin, res.blastRadius, dmg);
+      } else if (this.gameMode === 'mission6_part_b' && this.mission6PartB) {
+        if (this.mission6PartB.tryCounterFlashpoint(res.destination)) {
+          this.showTutorialToast('TEMPO ALREADY AT YOUR DESTINATION!', 2.2);
+        } else {
+          this.mission6PartB.handlePlayerImpact(res.origin, res.blastRadius, dmg);
+        }
+      } else if (this.gameMode === 'mission7_part_a' && this.theVault) {
+        this.theVault.tryBreakHollowPlateByPower('blink', res.destination);
       } else if (this.gameMode === 'open_world') {
         const enemies = this.encounters.getAliveEnemies();
         for (const e of enemies) {
@@ -3513,7 +5509,7 @@ export class PhonixEngine {
       return true;
     }
 
-    if (slot === 3) {
+    if (powerId === 'hollow_pulse') {
       const forward = new THREE.Vector3();
       this.thirdPersonCam.camera.getWorldDirection(forward).normalize();
       const res = this.heroPowers.triggerEmberLink(
@@ -3524,24 +5520,35 @@ export class PhonixEngine {
       );
       if (!res) return false;
       this.thirdPersonCam.addShake(res.variant === 'scorched' ? 0.42 : 0.24);
-      if (this.gameMode === 'open_world') {
-        const enemies = this.encounters.getAliveEnemies();
-        let bestEnemy: (typeof enemies)[number] | null = null;
-        let bestScore = Infinity;
-        for (const e of enemies) {
-          const toE = e.position.clone().add(new THREE.Vector3(0, 1.1, 0)).sub(res.origin);
-          const dist = toE.length();
-          if (dist > res.range) continue;
-          const angle = toE.clone().normalize().angleTo(res.direction);
-          if (angle > 0.52) continue;
-          const score = dist + angle * 14;
-          if (score < bestScore) {
-            bestScore = score;
-            bestEnemy = e;
+      if (this.gameMode === 'mission7_part_a' && this.theVault) {
+        if (res.variant === 'resonance') {
+          this.theVault.tryBreakHollowPlateByPower('ember_link', this.playerController.position);
+          if (this.theVault.tryEmberLinkCalm(this.playerController.position, forward)) {
+            this.emitTelemetry();
+            return true;
           }
+        } else {
+          this.theVault.tryBreakHollowPlateByPower('puppet_fire', this.playerController.position);
+          this.theVault.tryPuppetFireOnDiscard(this.playerController.position);
         }
-        if (bestEnemy) {
-          this.emberLinkedEnemies.set(bestEnemy.id, {
+      }
+      if (this.gameMode === 'open_world' || this.gameMode === 'training_yard') {
+        const enemies = this.getActiveHostileEnemies();
+        const picked = enemies
+          .map((e) => {
+            const toE = e.position.clone().add(new THREE.Vector3(0, 1.1, 0)).sub(res.origin);
+            const dist = toE.length();
+            if (dist > res.range) return null;
+            const angle = toE.clone().normalize().angleTo(res.direction);
+            if (angle > 0.72 && res.maxTargets === 1) return null;
+            return { e, score: dist + angle * 12 };
+          })
+          .filter((x): x is { e: (typeof enemies)[number]; score: number } => x !== null)
+          .sort((a, b) => a.score - b.score)
+          .slice(0, res.maxTargets);
+
+        for (const item of picked) {
+          this.emberLinkedEnemies.set(item.e.id, {
             remainingSec: res.durationSec,
             attackTimer: 0.45,
             fxTimer: 0.12,
@@ -3550,150 +5557,386 @@ export class PhonixEngine {
             explosionDamage: res.explosionDamage,
           });
           this.particles.emitBurst(
-            bestEnemy.position.clone().add(new THREE.Vector3(0, 1.4, 0)),
-            24,
+            item.e.position.clone().add(new THREE.Vector3(0, 1.4, 0)),
+            20,
             res.variant === 'scorched' ? 0x991b1b : 0xa855f7,
-            7.5,
+            7.0,
             0.65,
             1.4,
-            1.3,
+            1.2,
           );
+        }
+        if (picked.length > 0) {
           this.interactiveWorld.showBanner(
             res.variant === 'scorched'
-              ? 'EMBER LINK (SCORCHED) — EXPLODES ON EXPIRY'
-              : 'EMBER LINK (RESONANCE) — TARGET SEIZED',
+              ? `PUPPET FIRE — ${picked.length} CONTROLLED (EXPLODE ON EXPIRY)`
+              : 'EMBER LINK — TARGET SEIZED (8s)',
             2.4,
           );
+        }
+        if (res.calmsCreatures && picked.length === 0) {
+          this.emberRebirth.addFill(BALANCE.emberGauge.fillRates.civilianSaved);
+          this.interactiveWorld.showBanner('EMBER LINK — AREA CALMED', 2.0);
+        }
+      } else if (this.gameMode === 'mission3_part_b' && this.mission3PartB) {
+        if (this.mission3PartB.isAntiControlActive()) {
+          this.showTutorialToast("KLAXON'S SCREAM SHATTERS MIND CONTROL!", 2.4);
+          this.thirdPersonCam.addShake(0.45);
+        } else {
+          const mid = res.origin.clone().addScaledVector(res.direction, 10);
+          this.mission3PartB.handlePlayerImpact(mid, 6.0, 35);
+        }
+      } else if (this.gameMode === 'mission4_part_b' && this.mission4PartB) {
+        if (this.mission4PartB.tryBlinkDodgeLink()) {
+          this.showTutorialToast('BLINK SLIPPED OUT OF EMBER LINK!', 2.4);
+        } else {
+          const mid = res.origin.clone().addScaledVector(res.direction, 10);
+          this.mission4PartB.handlePlayerImpact(mid, 6.0, 35);
         }
       } else if (this.gameMode === 'mission5_part_b' && this.mission5PartB) {
         const mid = res.origin.clone().addScaledVector(res.direction, 10);
         this.mission5PartB.handlePlayerImpact(mid, 6.0, 50);
+      } else if (this.gameMode === 'mission6_part_a' && this.mission6PartA) {
+        this.mission6PartA.handleEmberLink(
+          res.origin,
+          res.direction,
+          res.range,
+          res.durationSec,
+          res.variant,
+        );
+      } else if (this.gameMode === 'mission6_part_b' && this.mission6PartB) {
+        if (this.mission6PartB.isImmuneToEmberLink()) {
+          this.showTutorialToast('TEMPO IS TOO FAST FOR EMBER LINK!', 2.2);
+        } else {
+          const mid = res.origin.clone().addScaledVector(res.direction, 10);
+          this.mission6PartB.handlePlayerImpact(mid, 6.0, 35);
+        }
       }
       this.emitTelemetry();
       return true;
     }
 
-    if (slot !== 1) return false;
-    const forward = new THREE.Vector3();
-    this.thirdPersonCam.camera.getWorldDirection(forward).normalize();
-    const res = this.heroPowers.triggerPhoenixCry(
-      this.playerController.position,
-      forward,
-      this.sound,
-      this.particles,
-    );
-    if (!res) return false;
+    if (powerId === 'phoenix_cry') {
+      const forward = new THREE.Vector3();
+      this.thirdPersonCam.camera.getWorldDirection(forward).normalize();
+      const res = this.heroPowers.triggerPhoenixCry(
+        this.playerController.position,
+        forward,
+        this.sound,
+        this.particles,
+      );
+      if (!res) return false;
+      this.thirdPersonCam.addShake(res.variant === 'scorched' ? 0.56 : 0.34);
 
-    this.thirdPersonCam.addShake(res.variant === 'scorched' ? 0.52 : 0.34);
+      if (this.gameMode === 'training_yard' && res.shattersGlassAndLocks) {
+        if (this.trainingYard.shatterGlassAndLocks(res.origin, res.range)) {
+          this.showTutorialToast('PHOENIX CRY: Glass cage & lock shattered — civilian freed!', 3.6);
+          this.emberRebirth.addFill(BALANCE.emberGauge.fillRates.civilianSaved);
+        }
+      }
+      if (this.gameMode === 'mission7_part_a' && this.theVault) {
+        // Glass-shattering disabled inside Vault corridors; sound breaks Hollow armor plate or staggers Discards
+        this.theVault.tryBreakHollowPlateByPower('sound', res.origin);
+        this.theVault.hitDiscardsNear(res.origin, res.range * 0.75, res.damage * 0.7, true);
+      }
 
-    // Hit Mission 3 Part B boss if inside cone
-    if (this.gameMode === 'mission3_part_b' && this.mission3PartB) {
-      const drakePos = this.mission3PartB.layout.drakeGroup.position;
-      const toDrake = drakePos.clone().sub(res.origin);
-      const dist = toDrake.length();
-      if (dist <= res.range) {
-        const angle = toDrake.normalize().angleTo(res.direction);
-        if (angle <= res.halfAngleRad) {
-          this.mission3PartB.handlePlayerImpact(
-            drakePos,
-            5.0,
+      const matchesHit = (targetPos: THREE.Vector3): boolean => {
+        const toT = targetPos.clone().sub(res.origin);
+        const dist = toT.length();
+        if (dist > res.range) return false;
+        if (res.is360Firestorm) return true;
+        return toT.normalize().angleTo(res.direction) <= res.halfAngleRad;
+      };
+
+      if (this.gameMode === 'mission3_part_b' && this.mission3PartB) {
+        const drakePos = this.mission3PartB.layout.drakeGroup.position;
+        if (matchesHit(drakePos)) {
+          this.mission3PartB.handlePlayerImpact(drakePos, 5.0, res.damage * this.combat.damageMultiplier);
+        }
+      }
+      if (this.gameMode === 'mission4_part_a' && this.mission4PartA) {
+        this.mission4PartA.handlePhoenixCry(
+          res.origin,
+          res.direction,
+          res.is360Firestorm ? Math.PI : res.halfAngleRad,
+          res.range,
+          res.damage * this.combat.damageMultiplier,
+          res.staggerDuration,
+        );
+      }
+      if (this.gameMode === 'mission4_part_b' && this.mission4PartB) {
+        this.mission4PartB.handlePhoenixCry(
+          res.origin,
+          res.direction,
+          res.range,
+          res.damage * this.combat.damageMultiplier,
+        );
+      }
+      if (this.gameMode === 'mission6_part_a' && this.mission6PartA) {
+        this.mission6PartA.handlePhoenixCry(
+          res.origin,
+          res.direction,
+          res.is360Firestorm ? Math.PI : res.halfAngleRad,
+          res.range,
+          res.damage * this.combat.damageMultiplier,
+        );
+      }
+      if (this.gameMode === 'mission6_part_b' && this.mission6PartB) {
+        if (this.mission6PartB.tryCounterPhoenixCry()) {
+          this.showTutorialToast('TEMPO OUTRAN THE SONIC CONE!', 2.2);
+        } else {
+          const mid = res.origin.clone().addScaledVector(res.direction, res.range * 0.45);
+          this.mission6PartB.handlePlayerImpact(
+            mid,
+            res.range * 0.55,
             res.damage * this.combat.damageMultiplier,
           );
         }
       }
-    }
-
-    // Hit Mission 4 Part A guards/drones & Blink Scar counter inside cone
-    if (this.gameMode === 'mission4_part_a' && this.mission4PartA) {
-      this.mission4PartA.handlePhoenixCry(
-        res.origin,
-        res.direction,
-        res.halfAngleRad,
-        res.range,
-        res.damage * this.combat.damageMultiplier,
-        res.staggerDuration,
-      );
-    }
-
-    // Stagger Mission 4 Part B boss (Blink) if visible inside cone
-    if (this.gameMode === 'mission4_part_b' && this.mission4PartB) {
-      this.mission4PartB.handlePhoenixCry(
-        res.origin,
-        res.direction,
-        res.range,
-        res.damage * this.combat.damageMultiplier,
-      );
-    }
-    if (this.gameMode === 'mission5_part_a' && this.mission5PartA) {
-      const mid = res.origin.clone().addScaledVector(res.direction, res.range * 0.48);
-      this.mission5PartA.applyPlayerAttackAt(
-        mid,
-        res.range * 0.55,
-        res.damage * this.combat.damageMultiplier,
-      );
-    }
-    if (this.gameMode === 'mission5_part_b' && this.mission5PartB) {
-      const mid = res.origin.clone().addScaledVector(res.direction, res.range * 0.48);
-      this.mission5PartB.handlePlayerImpact(
-        mid,
-        res.range * 0.55,
-        res.damage * this.combat.damageMultiplier,
-      );
-    }
-
-    // Hit open-world enemies, street events, and shop robbers inside the cone
-    if (this.gameMode === 'open_world') {
-      const enemies = this.encounters.getAliveEnemies();
-      for (const e of enemies) {
-        const toE = e.position.clone().add(new THREE.Vector3(0, 1, 0)).sub(res.origin);
-        const dist = toE.length();
-        if (dist > res.range) continue;
-        const dirE = toE.clone().normalize();
-        if (dirE.angleTo(res.direction) > res.halfAngleRad) continue;
-        e.staggerTimer = Math.max(e.staggerTimer, res.staggerDuration);
-        e.onDamage({
-          targetId: e.id,
-          amount: res.damage * this.combat.damageMultiplier,
-          hitPoint: e.position.clone().add(new THREE.Vector3(0, 1.1, 0)),
-          direction: dirE,
-          sourceAbility: 'fire',
-          chainDepth: 0,
-        });
-        e.velocity.addScaledVector(dirE, res.knockback * 0.5);
+      if (this.gameMode === 'mission5_part_a' && this.mission5PartA) {
+        const mid = res.origin.clone().addScaledVector(res.direction, res.range * 0.48);
+        this.mission5PartA.applyPlayerAttackAt(mid, res.range * 0.55, res.damage * this.combat.damageMultiplier);
       }
-      const midPoint = res.origin.clone().addScaledVector(res.direction, res.range * 0.48);
-      this.openWorldActivities.handlePlayerPowerOrStrikeImpact(
-        midPoint,
-        res.range * 0.55,
-        res.damage * this.combat.damageMultiplier,
-      );
-      this.checkCivicAssist(
-        midPoint,
-        res.range * 0.55,
-        res.damage * this.combat.damageMultiplier,
-      );
-      this.cityShopSystem.applyDamageAt(
-        midPoint,
-        res.range * 0.55,
-        res.damage * this.combat.damageMultiplier,
-      );
+      if (this.gameMode === 'mission5_part_b' && this.mission5PartB) {
+        if (this.mission5PartB.areCopiesDeaf()) {
+          this.showTutorialToast('MARIONETTE COPIES ARE DEAF TO SONIC BLASTS!', 2.4);
+        } else {
+          const mid = res.origin.clone().addScaledVector(res.direction, res.range * 0.48);
+          this.mission5PartB.handlePlayerImpact(mid, res.range * 0.55, res.damage * this.combat.damageMultiplier);
+        }
+      }
+      if (this.gameMode === 'open_world' || this.gameMode === 'training_yard') {
+        const enemies = this.getActiveHostileEnemies();
+        for (const e of enemies) {
+          if (!matchesHit(e.position.clone().add(new THREE.Vector3(0, 1, 0)))) continue;
+          const dirE = e.position.clone().sub(res.origin).normalize();
+          e.staggerTimer = Math.max(e.staggerTimer, res.staggerDuration);
+          e.onDamage({
+            targetId: e.id,
+            amount: res.damage * this.combat.damageMultiplier,
+            hitPoint: e.position.clone().add(new THREE.Vector3(0, 1.1, 0)),
+            direction: dirE,
+            sourceAbility: 'fire',
+            chainDepth: 0,
+          });
+          e.velocity.addScaledVector(dirE, res.knockback * 0.5);
+        }
+        if (this.gameMode === 'open_world') {
+          const midPoint = res.origin.clone().addScaledVector(res.direction, res.range * 0.48);
+          this.openWorldActivities.handlePlayerPowerOrStrikeImpact(midPoint, res.range * 0.55, res.damage * this.combat.damageMultiplier);
+          this.checkCivicAssist(midPoint, res.range * 0.55, res.damage * this.combat.damageMultiplier);
+          this.cityShopSystem.applyDamageAt(midPoint, res.range * 0.55, res.damage * this.combat.damageMultiplier);
+        }
+      }
+      this.emitTelemetry();
+      return true;
     }
 
+    if (powerId === 'zero_freeze') {
+      const triggered = this.heroPowers.triggerBrianPower(
+        this.playerController.position,
+        this.sound,
+        this.particles,
+      );
+      if (!triggered) return false;
+      if (triggered.kind === 'afterburn') {
+        this.afterburnTimer = triggered.res.durationSec;
+        this.afterburnTrailTimer = 0;
+        this.thirdPersonCam.addShake(0.32);
+        this.interactiveWorld.showBanner('AFTERBURN — TIME SLOWED', 2.2);
+      } else {
+        this.stoppedClockTimer = triggered.res.durationSec;
+        this.sound.setTimeFrozenSound(true);
+        this.thirdPersonCam.addShake(0.45);
+        this.interactiveWorld.showBanner('STOPPED CLOCK — 5s FREEZE', 2.4);
+      }
+      if (this.gameMode === 'mission7_part_a' && this.theVault) {
+        this.theVault.tryBreakHollowPlateByPower('time_slow', this.playerController.position);
+      }
+      this.emitTelemetry();
+      return true;
+    }
+
+    return false;
+  }
+
+  public triggerHeroCallIn(slot: number): boolean {
+    const pid = this.heroPowers.getPowerIdInSlot(slot);
+    if (!pid) return false;
+    const def = this.heroPowers.getDef(pid);
+    if (!def) return false;
+    const res = this.heroPowers.consumeCallInCooldown(def.heroId);
+    if (!res) return false;
+
+    const p = this.playerController.position;
+    this.callInBannerText = `${def.heroId.toUpperCase()}: ${res.line}`;
+    this.callInBannerTimer = 3.2;
+
+    if (def.heroId === 'drake') {
+      this.sound.playDrakeRumble();
+      this.particles.spawnShockwave(p.clone().add(new THREE.Vector3(0, 0.5, 0)), 0xf59e0b, 1.0, BALANCE.callIns.drake.rangeMeters, 0.65);
+      for (const e of this.getActiveHostileEnemies()) {
+        if (e.position.distanceTo(p) <= BALANCE.callIns.drake.rangeMeters) {
+          e.staggerTimer = Math.max(e.staggerTimer, BALANCE.callIns.drake.staggerSeconds);
+          e.onDamage({
+            targetId: e.id,
+            amount: BALANCE.callIns.drake.damage,
+            hitPoint: e.position.clone().add(new THREE.Vector3(0, 1.1, 0)),
+            direction: e.position.clone().sub(p).normalize(),
+            sourceAbility: 'fire',
+            chainDepth: 0,
+          });
+        }
+      }
+    } else if (def.heroId === 'emily') {
+      const forward = new THREE.Vector3();
+      this.thirdPersonCam.camera.getWorldDirection(forward).normalize();
+      forward.y = 0;
+      if (forward.lengthSq() < 0.001) forward.set(0, 0, -1);
+      forward.normalize();
+      const dest = p.clone().addScaledVector(forward, 14);
+      this.particles.emitBurst(p.clone().add(new THREE.Vector3(0, 1.0, 0)), 22, 0x14b8a6, 8, 0.6, 2, 1.2);
+      this.playerController.teleportTo(dest.x, dest.y, dest.z, this.playerController.facingYaw);
+      this.particles.emitBurst(dest.clone().add(new THREE.Vector3(0, 1.0, 0)), 22, 0x14b8a6, 8, 0.6, 2, 1.2);
+      this.sound.playFlashTravel();
+    } else if (def.heroId === 'kai') {
+      const enemies = this.getActiveHostileEnemies();
+      const target = enemies.find((e) => e.position.distanceTo(p) <= BALANCE.callIns.kai.rangeMeters);
+      if (target) {
+        this.emberLinkedEnemies.set(target.id, {
+          remainingSec: BALANCE.callIns.kai.controlSeconds,
+          attackTimer: 0.45,
+          fxTimer: 0.12,
+          variant: 'resonance',
+          explosionRadius: 0,
+          explosionDamage: 0,
+        });
+      }
+      this.particles.emitBurst(p.clone().add(new THREE.Vector3(0, 1.4, 0)), 18, 0xa855f7, 6, 0.55, 2, 1.0);
+    } else if (def.heroId === 'brian') {
+      const cfg = BALANCE.callIns.brian;
+      const forward = new THREE.Vector3();
+      this.thirdPersonCam.camera.getWorldDirection(forward).normalize();
+      forward.y = 0;
+      if (forward.lengthSq() < 0.001) forward.set(0, 0, -1);
+      forward.normalize();
+      const end = p.clone().addScaledVector(forward, cfg.rangeMeters);
+      for (let s = 0; s <= 5; s++) {
+        const sp = p.clone().lerp(end, s / 5);
+        sp.y += 1.0;
+        this.particles.emitBurst(sp, 8, 0xfacc15, 7.0, 0.35, 0.5, 1.0);
+      }
+      this.sound.playFlashTravel();
+      for (const e of this.getActiveHostileEnemies()) {
+        const toE = e.position.clone().sub(p);
+        const along = toE.dot(forward);
+        if (along < 0 || along > cfg.rangeMeters) continue;
+        const perpSq = toE.lengthSq() - along * along;
+        if (perpSq <= cfg.hitRadiusMeters * cfg.hitRadiusMeters) {
+          e.staggerTimer = Math.max(e.staggerTimer, cfg.slowSeconds);
+          e.onDamage({
+            targetId: e.id,
+            amount: cfg.damage,
+            hitPoint: e.position.clone().add(new THREE.Vector3(0, 1.1, 0)),
+            direction: forward.clone(),
+            sourceAbility: 'fire',
+            chainDepth: 0,
+          });
+        }
+      }
+    }
     this.emitTelemetry();
     return true;
   }
 
+  public equipLoadoutSlot(slotIndex: number, powerId: HeroPowerId | null): void {
+    const updated = setEquippedLoadoutSlotInSave(slotIndex, powerId);
+    this.heroPowers.syncChoices(updated.choices.heroes, updated.equippedLoadout);
+    this.sound.playUiClick();
+    this.emitTelemetry();
+  }
+
+  public devFillEmberGauge(): void {
+    this.emberRebirth.fillFull();
+    this.emitTelemetry();
+  }
+
+  public devEmptyEmberGauge(): void {
+    this.emberRebirth.emptyGauge();
+    this.emitTelemetry();
+  }
+
+  public devAdjustEmberSegments(delta: number): void {
+    this.emberRebirth.addExtraSegments(delta);
+    this.emitTelemetry();
+  }
+
+  public devSetBurnout(active: boolean): void {
+    if (active) {
+      this.emberRebirth.startBurnout();
+      const effMax = this.emberRebirth.getEffectiveMaxHealth(this.baseMaxHealth);
+      this.playerController.setMaxHealth(effMax);
+      this.playerCharacter.setBurnoutState(true, this.atmosphere.getElapsedTime());
+    } else {
+      this.emberRebirth.endBurnout();
+      this.playerController.setMaxHealth(this.baseMaxHealth);
+      this.playerCharacter.setBurnoutState(false, this.atmosphere.getElapsedTime());
+    }
+    this.emitTelemetry();
+  }
+
+  public devToggleRebirthUnbound(): void {
+    this.emberRebirth.rebirthUnbound = !this.emberRebirth.rebirthUnbound;
+    this.showTutorialToast(
+      this.emberRebirth.rebirthUnbound
+        ? 'REBIRTH UNBOUND: ON (Free Ignite anytime)'
+        : 'REBIRTH UNBOUND: OFF',
+      2.6,
+    );
+    this.emitTelemetry();
+  }
+
+  public devTriggerIgniteInstant(): void {
+    this.emberRebirth.visible = true;
+    const res = this.emberRebirth.consumeIgnite(this.playerController.health);
+    this.playerController.health = res.newHealth;
+    const effMax = this.emberRebirth.getEffectiveMaxHealth(this.baseMaxHealth);
+    this.playerController.setMaxHealth(effMax);
+    this.fireRebirthBurst(false);
+    this.playerCharacter.setBurnoutState(this.emberRebirth.burnoutActive, this.atmosphere.getElapsedTime());
+    this.emitTelemetry();
+  }
+
+  public devToggleDevFusions(): void {
+    this.devFusionsEnabled = !this.devFusionsEnabled;
+    this.showTutorialToast(
+      this.devFusionsEnabled
+        ? 'DEV TEST FUSION ON: Press Phoenix Cry -> Flashpoint within 1s'
+        : 'DEV TEST FUSION OFF',
+      3.0,
+    );
+    this.emitTelemetry();
+  }
+
   public devSetHeroChoice(heroId: HeroId, outcome: HeroChoiceOutcome | null): void {
     const updated = setHeroChoiceInSave(heroId, outcome);
-    this.heroPowers.syncChoices(updated.choices.heroes);
+    this.heroPowers.syncChoices(updated.choices.heroes, updated.equippedLoadout);
+    this.emberRebirth.syncAbsorbedHeroCount(this.heroPowers.getAbsorbedCount());
+    this.halesHideout?.syncGenomeHelix(updated.choices.heroes);
     if (heroId === 'drake') {
-      this.halesHideout.setDrakeOutcome(outcome);
+      this.halesHideout?.setDrakeOutcome(outcome);
     }
     if (heroId === 'emily') {
-      this.halesHideout.setEmilyOutcome(outcome, updated.act2Completed.includes('blinkstorm'));
+      this.halesHideout?.setEmilyOutcome(outcome, updated.act2Completed.includes('blinkstorm'));
     }
     if (heroId === 'kai') {
-      this.halesHideout.setKaiOutcome(outcome, updated.act2Completed.includes('hollow_city'));
+      this.halesHideout?.setKaiOutcome(outcome, updated.act2Completed.includes('hollow_city'));
+    }
+    if (heroId === 'brian') {
+      this.halesHideout?.setBrianOutcome(outcome, updated.act2Completed.includes('zero_second'));
+    }
+    if (heroId === 'mark') {
+      this.halesHideout?.setMarkOutcome(outcome);
     }
     this.sound.playUiClick();
     this.emitTelemetry();
@@ -3713,6 +5956,11 @@ export class PhonixEngine {
     if (id === 'hollow_city') {
       this.sound.playUiClick();
       this.startMission5PartA('mission5_part_a_intro');
+      return;
+    }
+    if (id === 'zero_second') {
+      this.sound.playUiClick();
+      this.startMission6PartA('mission6_part_a_intro');
       return;
     }
     this.interludeComingSoonTimer = 5.2;
@@ -3782,7 +6030,352 @@ export class PhonixEngine {
 
   public devToggleAct2MissionComplete(id: Act2MissionId): void {
     toggleAct2MissionCompleteInSave(id);
+    this.cachedAct2Telemetry = null;
     this.sound.playUiToggle();
+    this.emitTelemetry();
+  }
+
+  public selectDialogueTone(tone: DialogueTone): boolean {
+    let handled = false;
+    if (this.gameMode === 'mission1_part_a' && this.missionPartA?.isDialogueChoiceActive()) {
+      handled = this.missionPartA.selectDialogueTone(tone);
+    } else if (this.gameMode === 'mission1_part_b' && this.missionPartB?.isDialogueChoiceActive()) {
+      handled = this.missionPartB.selectDialogueTone(tone);
+    } else if (this.gameMode === 'mission2_part_a' && this.mission2PartA?.isDialogueChoiceActive()) {
+      handled = this.mission2PartA.selectDialogueTone(tone);
+    } else if (this.gameMode === 'mission7_part_a' && this.vaultObservationChoiceOpen && this.theVault) {
+      this.vaultObservationChoiceOpen = false;
+      setObservationRoomToneInSave(tone);
+      this.theVault.applyObservationChoiceTone(tone);
+      handled = true;
+    } else if (this.gameMode === 'mission7_part_a' && this.vaultPersonalPodChoiceOpen && this.theVault) {
+      this.vaultPersonalPodChoiceOpen = false;
+      setPersonalPodToneInSave(tone);
+      this.theVault.applyPersonalPodChoiceTone(tone);
+      handled = true;
+    } else if (this.gameMode === 'mission7_part_a' && this.vaultHaleReturnChoiceOpen && this.theVault) {
+      this.vaultHaleReturnChoiceOpen = false;
+      setHaleReturnToneInSave(tone);
+      this.theVault.applyHaleReturnTone(tone);
+      handled = true;
+    }
+    if (handled) {
+      this.sound.playUiClick();
+      this.cachedAct2Telemetry = null;
+      this.emitTelemetry();
+    }
+    return handled;
+  }
+
+  public setShowTutorialPrompts(show: boolean): void {
+    setShowTutorialPromptsInSave(show);
+    this.cachedAct2Telemetry = null;
+    this.sound.playUiToggle();
+    this.emitTelemetry();
+  }
+
+  public selectConfessionChoice(choice: HaleConfessionChoice): void {
+    if (!this.halesHideout) return;
+    this.confessionChoiceOpen = false;
+    this.sound.playUiClick();
+    this.halesHideout.finishConfessionChoice(choice);
+    this.emitTelemetry();
+  }
+
+  public watchNestBroadcast(broadcastId: string): void {
+    markBroadcastWatchedInSave(broadcastId);
+    this.cachedAct2Telemetry = null;
+    this.emitTelemetry();
+  }
+
+  public devTriggerConfessionNow(): void {
+    if (this.gameMode !== 'hales_hideout') {
+      this.enterHalesHideout();
+    }
+    const hideout = this.ensureHalesHideout();
+    this.playerController.teleportTo(-2.6, 0.25, 0.8, Math.PI);
+    hideout.startConfession();
+    this.playerController.setCutsceneLock(true, false);
+    this.emitTelemetry();
+  }
+
+  public devTriggerConfessionChoice(choice: HaleConfessionChoice): void {
+    if (this.gameMode !== 'hales_hideout') {
+      this.enterHalesHideout();
+    }
+    const hideout = this.ensureHalesHideout();
+    setHaleConfessionInSave(choice);
+    hideout.setHaleConfession(choice);
+    this.playerController.teleportTo(-2.6, 0.25, 0.8, Math.PI);
+    hideout.finishConfessionChoice(choice);
+    this.cachedAct2Telemetry = null;
+    this.emitTelemetry();
+  }
+
+  public devSetNestTimeOfDay(t: number): void {
+    setNestTimeOfDayInSave(t);
+    this.halesHideout?.setTimeOfDay(t);
+    this.cachedAct2Telemetry = null;
+    this.sound.playUiClick();
+    this.emitTelemetry();
+  }
+
+  public devToggleNestDayCycle(): void {
+    const save = ensureStorySave();
+    const nextPaused = !Boolean(save.nestDayCyclePaused);
+    setNestDayCyclePausedInSave(nextPaused);
+    this.halesHideout?.setDayCyclePaused(nextPaused);
+    this.cachedAct2Telemetry = null;
+    this.sound.playUiToggle();
+    this.emitTelemetry();
+  }
+
+  public devUnlockAllNestSpaces(): void {
+    unlockAllNestSpacesInSave();
+    this.cachedAct2Telemetry = null;
+    this.sound.playUiClick();
+    this.showTutorialToast('All THE NEST spaces unlocked.', 2.5);
+    this.emitTelemetry();
+  }
+
+  public devReplayNestBroadcast(broadcastId: string): void {
+    markBroadcastWatchedInSave(broadcastId);
+    if (this.gameMode !== 'hales_hideout') {
+      this.enterHalesHideout();
+    }
+    this.isHideoutOverlayOpen = true;
+    this.playerController.clearInputs();
+    if (document.pointerLockElement === this.renderer.domElement) {
+      document.exitPointerLock?.();
+    }
+    this.callbacks.onHideoutStationOpen?.('news_terminal');
+    this.emitTelemetry();
+  }
+
+  public dismissConfessionComingSoon(): void {
+    this.confessionComingSoonOpen = false;
+    this.sound.playUiClick();
+    this.emitTelemetry();
+  }
+
+  public dismissVaultComingSoon(): void {
+    this.vaultComingSoonOpen = false;
+    this.sound.playUiClick();
+    this.emitTelemetry();
+  }
+
+  public devSetToneCounts(counts: ToneCounts): void {
+    setToneCountsInSave(counts);
+    this.cachedAct2Telemetry = null;
+    this.sound.playUiClick();
+    this.emitTelemetry();
+  }
+
+  public devResetTutorialPrompts(): void {
+    resetTutorialPromptsInSave();
+    this.cachedAct2Telemetry = null;
+    this.sound.playUiClick();
+    this.emitTelemetry();
+  }
+
+  public devSetBossOrder(order: BossOrderEntry[]): void {
+    const updated = setBossOrderInSave(order);
+    this.heroPowers.syncChoices(updated.choices.heroes, updated.equippedLoadout);
+    this.emberRebirth.syncAbsorbedHeroCount(this.heroPowers.getAbsorbedCount());
+    this.halesHideout?.syncGenomeHelix(updated.choices.heroes);
+    this.halesHideout?.setDrakeOutcome(updated.choices.heroes['drake'] ?? null);
+    this.halesHideout?.setEmilyOutcome(
+      updated.choices.heroes['emily'] ?? null,
+      updated.act2Completed.includes('blinkstorm'),
+    );
+    this.halesHideout?.setKaiOutcome(
+      updated.choices.heroes['kai'] ?? null,
+      updated.act2Completed.includes('hollow_city'),
+    );
+    this.cachedAct2Telemetry = null;
+    this.sound.playUiClick();
+    this.emitTelemetry();
+  }
+
+  public devToggleVaultFragment(fragmentId: VaultFragmentId): void {
+    toggleVaultFragmentInSave(fragmentId);
+    this.cachedAct2Telemetry = null;
+    this.sound.playUiToggle();
+    this.emitTelemetry();
+  }
+
+  public devTriggerMarkSightingNow(): void {
+    if (this.gameMode !== 'open_world') {
+      this.startOpenWorld(true);
+    }
+    this.markSightings.triggerNow(
+      this.playerController.position,
+      this.thirdPersonCam.yaw,
+    );
+    this.cachedAct2Telemetry = null;
+    this.sound.playUiClick();
+    this.emitTelemetry();
+  }
+
+  public cutKaiChoiceString(index: number): void {
+    this.mission5PartB?.cutString(index);
+    this.sound.playUiClick();
+    this.emitTelemetry();
+  }
+
+  public devTriggerChoiceMoment(hero: 'drake' | 'emily' | 'kai' | 'brian'): void {
+    if (hero === 'drake') {
+      this.startMission3PartB('mission3_part_b_boss');
+      this.mission3PartB?.jumpToChoiceMoment(this.playerController);
+    } else if (hero === 'emily') {
+      this.startMission4PartB('mission4_part_b_boss', 'vault_train');
+      this.mission4PartB?.jumpToChoiceMoment(this.playerController);
+    } else if (hero === 'kai') {
+      this.startMission5PartB('mission5_part_b_boss');
+      this.mission5PartB?.jumpToChoiceMoment();
+    } else {
+      this.startMission6PartB('mission6_part_b_choice');
+    }
+    this.sound.playUiClick();
+    this.emitTelemetry();
+  }
+
+  public devLaunchMission6B(
+    checkpoint: StoryCheckpointId = 'mission6_part_b_boss',
+    lastBossOverride?: BossOrderEntry | null,
+  ): void {
+    this.startMission6PartB(checkpoint, lastBossOverride);
+    this.sound.playUiClick();
+    this.emitTelemetry();
+  }
+
+  public devM6BJumpToSync(): void {
+    if (this.gameMode !== 'mission6_part_b' || !this.mission6PartB) {
+      this.startMission6PartB('mission6_part_b_sync');
+      return;
+    }
+    this.mission6PartB.jumpToSync();
+    this.emitTelemetry();
+  }
+
+  public devM6BJumpToPhase3(): void {
+    if (this.gameMode !== 'mission6_part_b' || !this.mission6PartB) {
+      this.startMission6PartB('mission6_part_b_phase3');
+      return;
+    }
+    this.mission6PartB.jumpToPhase3();
+    this.emitTelemetry();
+  }
+
+  public devM6BJumpToChoice(): void {
+    if (this.gameMode !== 'mission6_part_b' || !this.mission6PartB) {
+      this.startMission6PartB('mission6_part_b_choice');
+      return;
+    }
+    this.mission6PartB.jumpToChoiceMoment();
+    this.emitTelemetry();
+  }
+
+  public devM6BSpareSprintSolo(): void {
+    if (this.gameMode !== 'mission6_part_b' || !this.mission6PartB) {
+      this.startMission6PartB('mission6_part_b_choice');
+    }
+    this.mission6PartB?.startSpareSprintSolo();
+    this.emitTelemetry();
+  }
+
+  public devUnlockBrianPower(outcome: 'spared' | 'absorbed'): void {
+    const updated = setHeroChoiceInSave('brian', outcome);
+    this.heroPowers.syncChoices(updated.choices.heroes, updated.equippedLoadout);
+    this.emberRebirth.syncAbsorbedHeroCount(this.heroPowers.getAbsorbedCount());
+    this.halesHideout?.setBrianOutcome(outcome, true);
+    const name =
+      outcome === 'absorbed'
+        ? BALANCE.heroPowers.brian.absorb.name
+        : BALANCE.heroPowers.brian.spare.name;
+    this.showTutorialToast(`DEV UNLOCKED: ${name}`, 3.0);
+    this.emitTelemetry();
+  }
+
+  public devTriggerSonicBoom(): void {
+    if (this.heroPowers.getPowerIdInSlot(1) !== 'zero_freeze') {
+      this.devUnlockBrianPower('spared');
+      const updated = setEquippedLoadoutSlotInSave(0, 'zero_freeze');
+      this.heroPowers.syncChoices(updated.choices.heroes, updated.equippedLoadout);
+    }
+    if (!this.heroPowers.getOutcome('drake')) {
+      const updated = setHeroChoiceInSave('drake', 'spared');
+      this.heroPowers.syncChoices(updated.choices.heroes, updated.equippedLoadout);
+    }
+    const updated = setEquippedLoadoutSlotInSave(1, 'phoenix_cry');
+    this.heroPowers.syncChoices(updated.choices.heroes, updated.equippedLoadout);
+    this.lastSlotPress = { powerId: 'zero_freeze', timeMs: performance.now() };
+    this.triggerHeroPowerSlot(2);
+  }
+
+  public devTriggerForeshadow(
+    mission: 'm3' | 'm4' | 'm5' | 'm6',
+    level: 1 | 2 | 3 | 4,
+  ): void {
+    if (mission === 'm3') {
+      if (this.gameMode !== 'mission3_part_a' || !this.mission3PartA) {
+        this.startMission3PartA('mission3_part_a_intro');
+      }
+      this.mission3PartA?.setForeshadowOverrideLevel(level);
+      this.mission3PartA?.triggerForeshadowScene(level);
+    } else if (mission === 'm4') {
+      if (this.gameMode !== 'mission4_part_a' || !this.mission4PartA) {
+        this.startMission4PartA('mission4_part_a_intro');
+      }
+      this.mission4PartA?.setForeshadowOverrideLevel(level);
+      this.mission4PartA?.triggerForeshadowScene(level);
+    } else if (mission === 'm5') {
+      if (this.gameMode !== 'mission5_part_b' || !this.mission5PartB) {
+        this.startMission5PartB('mission5_part_b_boss');
+      }
+      this.mission5PartB?.setForeshadowOverrideLevel(level);
+      this.mission5PartB?.triggerForeshadowScene(level);
+    } else {
+      if (this.gameMode !== 'mission6_part_a' || !this.mission6PartA) {
+        this.startMission6PartA('mission6_part_a_convoy');
+      }
+      this.mission6PartA?.setForeshadowOverrideLevel(level);
+      this.mission6PartA?.triggerForeshadowScene(level);
+    }
+    this.sound.playUiClick();
+    this.emitTelemetry();
+  }
+
+  public devJumpToFakeHale(): void {
+    if (this.gameMode !== 'mission5_part_a' || !this.mission5PartA) {
+      this.startMission5PartA('mission5_part_a_intro');
+    }
+    this.mission5PartA?.jumpToFakeHale();
+    this.sound.playUiClick();
+    this.emitTelemetry();
+  }
+
+  public devFightBossWithPrevious(
+    boss: 'drake' | 'emily' | 'kai' | 'brian',
+    prevHero: HeroId | null,
+    prevOutcome: 'spared' | 'absorbed',
+  ): void {
+    const override: BossOrderEntry | null = prevHero
+      ? { heroId: prevHero, outcome: prevOutcome }
+      : null;
+    if (boss === 'drake') {
+      this.startMission3PartB('mission3_part_b_boss');
+      this.mission3PartB?.setLastBossOverride(override);
+    } else if (boss === 'emily') {
+      this.startMission4PartB('mission4_part_b_boss', 'vault_station');
+      this.mission4PartB?.setLastBossOverride(override);
+    } else if (boss === 'kai') {
+      this.startMission5PartB('mission5_part_b_boss');
+      this.mission5PartB?.setLastBossOverride(override);
+    } else {
+      this.startMission6PartB('mission6_part_b_boss', override);
+    }
+    this.sound.playUiClick();
     this.emitTelemetry();
   }
 
@@ -3866,8 +6459,18 @@ export class PhonixEngine {
       | 'mission5_free_clocktower'
       | 'mission5_part_b'
       | 'mission5_part_b_boss'
+      | 'mission6_part_a'
+      | 'mission6_part_b'
+      | 'mission6_sync'
+      | 'mission6_phase3'
+      | 'mission6_choice'
+      | 'mission6_spare_sprint'
       | 'open_city'
-      | 'hales_hideout',
+      | 'hales_hideout'
+      | 'mission7_part_a'
+      | 'mission7_part_b'
+      | 'mission7_part_c'
+      | 'training_yard',
   ): void {
     if (target === 'mission1_part_a') {
       this.startMission1PartA('mission1_part_a_cutscene');
@@ -3923,11 +6526,357 @@ export class PhonixEngine {
       this.startMission5PartB('mission5_part_b_mindscape');
     } else if (target === 'mission5_part_b_boss') {
       this.startMission5PartB('mission5_part_b_boss');
+    } else if (target === 'mission6_part_a') {
+      this.startMission6PartA('mission6_part_a_intro');
+    } else if (target === 'mission6_part_b') {
+      this.startMission6PartB('mission6_part_b_boss');
+    } else if (target === 'mission6_sync') {
+      this.devM6BJumpToSync();
+    } else if (target === 'mission6_phase3') {
+      this.devM6BJumpToPhase3();
+    } else if (target === 'mission6_choice') {
+      this.devM6BJumpToChoice();
+    } else if (target === 'mission6_spare_sprint') {
+      this.devM6BSpareSprintSolo();
     } else if (target === 'open_city') {
       this.startOpenWorld(true);
     } else if (target === 'hales_hideout') {
       this.enterHalesHideout();
+    } else if (target === 'mission7_part_a') {
+      this.enterTheVault();
+    } else if (target === 'mission7_part_b') {
+      this.enterTheVaultPartB();
+    } else if (target === 'mission7_part_c') {
+      this.enterTheVaultPartC('chamber');
+    } else if (target === 'training_yard') {
+      this.enterTrainingYard();
     }
+  }
+
+  public enterTrainingYard(): void {
+    this.sound.unlock();
+    this.sound.playUiToggle();
+    this.setPaused(false);
+    this.missionGameOver = false;
+    this.disposeActiveMission();
+    this.isMapOpen = false;
+    this.isCustomizeOpen = false;
+    this.isHideoutOverlayOpen = false;
+    this.keyEHeld = false;
+    this.keyQHeld = false;
+    this.touchHoldInteract = false;
+    this.playerVehicles.forceStopDriving();
+    this.openWorldActivities.cancelFlightChallenge();
+    this.abilityManager.flight.setFlightLocked(null, this.abilityContext);
+    this.abilityManager.setUnlockedPowers(['flight', 'telekinesis', 'lightning', 'fire'], this.abilityContext);
+    this.combat.reset();
+    this.startingKit.reset();
+    this.trainingYard.reset();
+    this.emberRebirth.visible = true;
+    this.emberRebirth.markEncounterReset();
+    this.collisionWorld.setTerrainHeightFn(() => 0);
+    const tyBounds = {
+      minX: TRAINING_YARD_SPAWN.x - 58,
+      maxX: TRAINING_YARD_SPAWN.x + 58,
+      minZ: TRAINING_YARD_SPAWN.z - 84,
+      maxZ: TRAINING_YARD_SPAWN.z + 32,
+    };
+    this.dynamicObjects.setWorldBounds(tyBounds);
+    this.playerController.setWorldBounds(tyBounds);
+    this.gameMode = 'training_yard';
+    this.applyWorldVisibilityForMode('training_yard');
+    this.playerController.setSpawnPoint(
+      TRAINING_YARD_SPAWN.x,
+      TRAINING_YARD_SPAWN.y,
+      TRAINING_YARD_SPAWN.z,
+      Math.PI,
+    );
+    this.playerController.teleportTo(
+      TRAINING_YARD_SPAWN.x,
+      TRAINING_YARD_SPAWN.y,
+      TRAINING_YARD_SPAWN.z,
+      Math.PI,
+    );
+    this.playerController.revive();
+    this.emitTelemetry();
+  }
+
+  public devToggleShowHitboxes(): boolean {
+    this.startingKit.showHitboxes = !this.startingKit.showHitboxes;
+    this.emitTelemetry();
+    return this.startingKit.showHitboxes;
+  }
+
+  public devUnlockAllMoves(): void {
+    moveUnlocks.unlockAll();
+    this.emitTelemetry();
+  }
+
+  public devToggleInfiniteHeat(): boolean {
+    this.sungaze.infiniteHeat = !this.sungaze.infiniteHeat;
+    this.emitTelemetry();
+    return this.sungaze.infiniteHeat;
+  }
+
+  public devInstantOverheat(): void {
+    this.sungaze.instantOverheat();
+    this.emitTelemetry();
+  }
+
+  public devTriggerDaybreak(): void {
+    this.sungaze.triggerDaybreakNow();
+    this.emitTelemetry();
+  }
+
+  public devToggleSungazeForm(form: 'sungaze_pinpoint' | 'sungaze_sunbeam' | 'sungaze_daybreak'): boolean {
+    const next = !moveUnlocks.isEnabled(form);
+    moveUnlocks.setEnabled(form, next);
+    this.emitTelemetry();
+    return next;
+  }
+
+  public devToggleShowHeatValues(): boolean {
+    this.sungaze.showDebugValues = !this.sungaze.showDebugValues;
+    this.emitTelemetry();
+    return this.sungaze.showDebugValues;
+  }
+
+  public devToggleShowCollision(): boolean {
+    const next = !this.collisionDebug.enabled;
+    this.collisionDebug.setEnabled(next);
+    if (next && this.skywayValidatorReport) {
+      this.collisionDebug.setValidationReport(this.skywayValidatorReport);
+    }
+    this.emitTelemetry();
+    return next;
+  }
+
+  public devToggleWorldPlanOverlay(): boolean {
+    const next = this.worldPlanOverlay.toggle();
+    this.emitTelemetry();
+    return next;
+  }
+
+  public devRunWorldValidator(): WorldValidationReport {
+    const report = runWorldValidator(this.collisionWorld);
+    this.worldValidatorReport = report;
+    console.info(
+      `[WorldValidator] nodes=${report.roadNodes}, edges=${report.roadEdges}, islands=${report.connectedComponents}, disconnected=${report.disconnectedEdges}, deadEnds=${report.deadEnds}, anchorsOutside=${report.anchorsOutsideActive.length}, bridge6BReady=${report.mission6BBridgeReady}`,
+      report,
+    );
+    this.showTutorialToast(
+      report.issues.length === 0
+        ? `WORLD VALIDATOR: Clean (${report.roadNodes} nodes, ${report.roadEdges} edges, 0 issues).`
+        : `WORLD VALIDATOR: ${report.issues.length} issue(s) — check Dev Menu.`,
+    );
+    this.emitTelemetry();
+    return report;
+  }
+
+  public devToggleUndergroundOverlay(): boolean {
+    const next = this.worldPlanOverlay.toggleUnderground();
+    this.emitTelemetry();
+    return next;
+  }
+
+  public devToggleUnlockSealedDoors(): boolean {
+    this.devSealedDoorsUnlocked = !this.devSealedDoorsUnlocked;
+    this.campusAnnex.setGateUnlocked(this.devSealedDoorsUnlocked || Boolean(loadStorySave()?.confessionShown));
+    this.campusAnnex.setRoofElevatorUnlocked(this.devSealedDoorsUnlocked || Boolean(loadStorySave()?.rooftopElevatorUnlocked));
+    this.campusAnnex.setArenaDoorUnlocked(this.devSealedDoorsUnlocked);
+    this.theVault?.setSealedDoorsUnlocked(this.devSealedDoorsUnlocked);
+    this.showTutorialToast(
+      this.devSealedDoorsUnlocked ? 'All sealed doors unlocked (Dev).' : 'Sealed doors restored to story locks.',
+      3.0,
+    );
+    this.emitTelemetry();
+    return this.devSealedDoorsUnlocked;
+  }
+
+  public devToggleRooftopRain(): boolean {
+    const next = !this.atmosphere.isRooftopRainActive();
+    this.atmosphere.setLocalRooftopRain(next);
+    this.showTutorialToast(next ? 'Campus Annex rooftop rain ON.' : 'Campus Annex rooftop rain OFF.', 2.6);
+    this.emitTelemetry();
+    return next;
+  }
+
+  public devToggleMission8Storm(): boolean {
+    const next = !this.atmosphere.isMissionStormActive();
+    this.atmosphere.setMissionStormMode(next);
+    this.playerController.setMaxFlightAltitude(
+      next ? BALANCE.locations.mission8Prep.stratosphereCeilingY : BALANCE.locations.mission8Prep.defaultFlightCeilingY,
+    );
+    this.showTutorialToast(
+      next
+        ? `Mission 8 Storm Sky ON (Ceiling ${BALANCE.locations.mission8Prep.stratosphereCeilingY}m).`
+        : 'Mission 8 Storm Sky OFF (Normal ceiling 425m).',
+      3.2,
+    );
+    this.emitTelemetry();
+    return next;
+  }
+
+  public devTeleportServiceAnnex(): void {
+    this.disposeActiveMission();
+    this.disposeHalesHideout();
+    this.disposeTheVault();
+    this.disposeArenaTunnel();
+    if (this.gameMode !== 'open_world') this.startOpenWorld(true);
+    const sp = this.campusAnnex.getDockSpawnWorldPos();
+    this.playerController.teleportTo(sp.x, sp.y, sp.z, -Math.PI * 0.5);
+    this.thirdPersonCam.yaw = -Math.PI * 0.5;
+    this.showTutorialToast('KILLA Tower Service Annex Loading Dock.', 2.6);
+    this.emitTelemetry();
+  }
+
+  public devTeleportCampusAnnexRoof(): void {
+    this.disposeActiveMission();
+    this.disposeHalesHideout();
+    this.disposeTheVault();
+    this.disposeServiceAnnex();
+    this.disposeArenaTunnel();
+    if (this.gameMode !== 'open_world') this.startOpenWorld(true);
+    const sp = this.campusAnnex.getRoofSpawnWorldPos();
+    this.abilityManager.flight.setFlightLocked(null, this.abilityContext);
+    this.playerController.teleportTo(sp.x, sp.y, sp.z, 0);
+    this.showTutorialToast('CAMPUS ANNEX ROOF (y=32m).', 2.6);
+    this.emitTelemetry();
+  }
+
+  public devTeleportFoundersLanding(): void {
+    this.disposeActiveMission();
+    this.disposeHalesHideout();
+    this.disposeTheVault();
+    this.disposeServiceAnnex();
+    this.disposeArenaTunnel();
+    if (this.gameMode !== 'open_world') this.startOpenWorld(true);
+    const f = BALANCE.locations.foundersSquareLanding;
+    this.playerController.teleportTo(f.x, f.y + 0.25, f.z, 0);
+    this.showTutorialToast('Founders Square Landing Check.', 2.6);
+    this.emitTelemetry();
+  }
+
+  public devTeleportArenaTunnel(): void {
+    this.enterArenaServiceTunnel('arena');
+  }
+
+  public devTeleportAscentShaft(): void {
+    this.devJumpToVaultRoom('r_ascent_shaft');
+  }
+
+  public devRunSkywayValidator(): void {
+    const report = this.meridianSkyway.validateAndClearCorridor(true);
+    this.skywayValidatorReport = report;
+    this.skywayAuditResults = auditPermanentLandmarks(this.collisionWorld);
+    this.collisionDebug.setValidationReport(report);
+    const totalProblems = report.disconnectedCount + report.corridorViolationCount;
+    console.info(
+      `[SkywayValidator] Manual run: segments=${report.segmentCount}, disconnected=${report.disconnectedCount}, corridorViolations=${report.corridorViolationCount}, total=${totalProblems}`,
+      report,
+    );
+    this.showTutorialToast(
+      totalProblems === 0
+        ? `SKYWAY VALIDATOR: Clean (${report.segmentCount} segments, 0 issues).`
+        : `SKYWAY VALIDATOR: ${totalProblems} issue(s) highlighted in red.`,
+    );
+    this.emitTelemetry();
+  }
+
+  public devTeleportSkywaySegment(index: number): void {
+    if (this.gameMode !== 'open_world') {
+      this.startOpenWorld(true);
+    }
+    const info = this.meridianSkyway.getSegmentInfo(index);
+    this.abilityManager.flight.deactivate(this.abilityContext);
+    this.playerController.position.set(info.pos.x, info.pos.y + 1.8, info.pos.z);
+    this.playerController.velocity.set(0, 0, 0);
+    this.thirdPersonCam.yaw = info.yaw;
+    this.showTutorialToast(`Teleported to Skyway seg ${index}: ${info.name}`);
+    this.emitTelemetry();
+  }
+
+  public devTeleportSkywayBridgeMiddle(): void {
+    if (this.gameMode !== 'open_world') {
+      this.startOpenWorld(true);
+    }
+    const spawn = this.meridianSkyway.getBridgeMiddleSpawn();
+    this.abilityManager.flight.deactivate(this.abilityContext);
+    this.playerController.position.set(spawn.pos.x, spawn.pos.y + 0.8, spawn.pos.z);
+    this.playerController.velocity.set(0, 0, 0);
+    this.thirdPersonCam.yaw = spawn.yaw;
+    this.showTutorialToast('Teleported to Skyway Bridge middle.');
+    this.emitTelemetry();
+  }
+
+  public devRunSkywayFallTest(): void {
+    if (this.gameMode !== 'open_world') {
+      this.startOpenWorld(true);
+    }
+    const spawn = this.meridianSkyway.getBridgeMiddleSpawn();
+    const deckY = spawn.pos.y - 1.4;
+    this.abilityManager.flight.deactivate(this.abilityContext);
+    this.playerController.position.set(spawn.pos.x, deckY + 26.0, spawn.pos.z);
+    this.playerController.velocity.set(0, -18.0, 0);
+    this.thirdPersonCam.yaw = spawn.yaw;
+    this.skywayFallTest = {
+      active: true,
+      startY: deckY + 26.0,
+      timer: 0,
+      minDeckY: deckY,
+    };
+    this.skywayFallTestResult = 'RUNNING...';
+    this.emitTelemetry();
+  }
+
+  public devSetTrafficDensity(density: number): void {
+    this.meridianSkyway.setTrafficDensity(density);
+    this.emitTelemetry();
+  }
+
+  private updateSkywayDebug(dt: number): void {
+    this.collisionDebug.update(dt, this.collisionWorld, this.playerController.position);
+    if (this.skywayFallTest?.active) {
+      this.skywayFallTest.timer += dt;
+      const pY = this.playerController.position.y;
+      const minDeckY = this.skywayFallTest.minDeckY;
+      if (this.playerController.isGrounded && pY >= minDeckY - 1.8 && pY <= minDeckY + 4.5) {
+        this.skywayFallTestResult = `PASS (caught at y=${pY.toFixed(1)}, saves=${this.meridianSkyway.safetyNetSaves})`;
+        this.skywayFallTest.active = false;
+        this.emitTelemetry();
+      } else if (pY < minDeckY - 5.5) {
+        this.skywayFallTestResult = `FAIL (fell to y=${pY.toFixed(1)} below deck=${minDeckY.toFixed(1)})`;
+        this.skywayFallTest.active = false;
+        this.emitTelemetry();
+      } else if (this.skywayFallTest.timer > 5.0) {
+        this.skywayFallTestResult = `FAIL (timeout at y=${pY.toFixed(1)})`;
+        this.skywayFallTest.active = false;
+        this.emitTelemetry();
+      }
+    }
+  }
+
+  private buildSkywayValidationLines(): string[] {
+    const lines: string[] = [];
+    const report = this.skywayValidatorReport;
+    if (report) {
+      for (const d of report.disconnectedPairs) {
+        lines.push(
+          `GAP ${d.fromId}→${d.toId}: ${d.gapDistance.toFixed(2)}u (dy=${d.heightMismatch.toFixed(2)}u) @ (${d.position.x.toFixed(0)},${d.position.y.toFixed(0)},${d.position.z.toFixed(0)}) ${d.snapped ? '[snapped]' : ''}`,
+        );
+      }
+      for (const v of report.corridorViolations) {
+        lines.push(
+          `${v.action.toUpperCase()} ${v.id} [${v.tag}] @ (${v.position.x.toFixed(0)},${v.position.y.toFixed(0)},${v.position.z.toFixed(0)}): ${v.reason}`,
+        );
+      }
+    }
+    for (const a of this.skywayAuditResults) {
+      if (a.thinDecks > 0 || a.overlaps > 0) {
+        lines.push(`AUDIT ${a.landmark}: ${a.thinDecks} thin deck(s), ${a.overlaps} overlap(s)`);
+      }
+    }
+    return lines.slice(0, 60);
   }
 
   public devToggleInvincibility(): boolean {
@@ -3991,8 +6940,17 @@ export class PhonixEngine {
     } else if (this.gameMode === 'mission5_part_b') {
       this.mission5PartB?.advanceDialogue();
       this.emitTelemetry();
+    } else if (this.gameMode === 'mission6_part_a') {
+      this.mission6PartA?.advanceDialogue();
+      this.emitTelemetry();
+    } else if (this.gameMode === 'mission6_part_b') {
+      this.mission6PartB?.advanceDialogue();
+      this.emitTelemetry();
     } else if (this.gameMode === 'hales_hideout') {
-      this.halesHideout.advanceDialogue();
+      this.halesHideout?.advanceDialogue();
+      this.emitTelemetry();
+    } else if (this.gameMode === 'mission7_part_a') {
+      this.theVault?.advanceDialogue();
       this.emitTelemetry();
     } else if (this.openWorldComms) {
       this.openWorldComms = null;
@@ -4030,6 +6988,24 @@ export class PhonixEngine {
       this.mission5PartB.dispose();
       this.mission5PartB = null;
     }
+    if (this.mission6PartA) {
+      this.mission6PartA.dispose();
+      this.mission6PartA = null;
+    }
+    if (this.mission6PartB) {
+      this.mission6PartB.dispose();
+      this.mission6PartB = null;
+      this.meridianSkyway.restoreBridgeAndTraffic();
+      this.worldStream.clearPin();
+    }
+    this.emberRebirth.deferBurnout = false;
+    this.emberRebirth.endScriptedFlareTime();
+    this.afterburnTimer = 0;
+    this.stoppedClockTimer = 0;
+    for (const stored of this.stoppedClockStoredHits) {
+      this.scene.remove(stored.orb);
+    }
+    this.stoppedClockStoredHits = [];
     this.emberLinkedEnemies.clear();
     this.mission5FailReason = null;
     this.mission5FailTimer = 0;
@@ -4047,11 +7023,12 @@ export class PhonixEngine {
       this.missionPartB = null;
     }
     if (this.missionPartA) {
+      this.sungaze.clearTargetsByPrefix('m1a_sg_');
       this.missionPartA.dispose();
       this.missionPartA = null;
     }
     if (this.gameMode !== 'hales_hideout') {
-      this.halesHideout.setActive(false, false);
+      this.disposeHalesHideout();
     }
     this.playerController.setMaxFlightAltitude(425);
     this.playerController.setExternalWind(0, 0);
@@ -4075,6 +7052,8 @@ export class PhonixEngine {
     const showMission2B = mode === 'mission2_part_b';
     const showMission4B = mode === 'mission4_part_b';
     const showMission5A = mode === 'mission5_part_a';
+    const showMission6A = mode === 'mission6_part_a';
+    const showMission6B = mode === 'mission6_part_b';
     const showMission5BClocktower =
       mode === 'mission5_part_b' && Boolean(this.mission5PartB?.isClocktowerDefeatActive());
     const showCity =
@@ -4083,6 +7062,8 @@ export class PhonixEngine {
       showMission2B ||
       showMission4B ||
       showMission5A ||
+      showMission6A ||
+      showMission6B ||
       showMission5BClocktower;
 
     this.city.root.visible = showCity;
@@ -4094,14 +7075,29 @@ export class PhonixEngine {
     this.halcyonTower.root.visible = showCity;
     this.stormDrains.root.visible = showCity;
     this.lowellDistrict.root.visible = showCity;
+    this.meridianSkyway.root.visible = showCity;
+    this.campusAnnex.root.visible = showCity;
     if (!showOpenWorld) {
       this.interiorLightPool.silenceAll();
     }
     this.act2Landmarks.root.visible = showOpenWorld;
+    if (!showOpenWorld) {
+      this.markSightings.forceHide();
+    }
     this.openWorldActivities.root.visible = showOpenWorld;
     if (mode !== 'hales_hideout') {
-      this.halesHideout.setActive(false, false);
+      this.disposeHalesHideout();
     }
+    if (mode !== 'mission7_part_a') {
+      this.disposeTheVault();
+    }
+    if (mode !== 'service_annex') {
+      this.disposeServiceAnnex();
+    }
+    if (mode !== 'arena_tunnel') {
+      this.disposeArenaTunnel();
+    }
+    this.trainingYard.root.visible = mode === 'training_yard';
     this.roadNetwork.root.visible = showCity;
     this.railNetwork.root.visible = showCity;
     this.trainSystem.root.visible = showOpenWorld || showTitleBg;
@@ -4137,7 +7133,13 @@ export class PhonixEngine {
       this.cityAdditions.setFoundersCraterVisible(craterUnlocked);
     }
 
-    if (mode === 'mission1_part_a' || mode === 'hales_hideout') {
+    if (
+      mode === 'mission1_part_a' ||
+      mode === 'hales_hideout' ||
+      mode === 'mission7_part_a' ||
+      mode === 'service_annex' ||
+      mode === 'arena_tunnel'
+    ) {
       this.atmosphere.setIndoorMissionOverride(true, 0);
       this.atmosphere.setTimeOfDayLock(null);
     } else if (
@@ -4483,14 +7485,50 @@ export class PhonixEngine {
       return;
     }
     if (this.gameMode === 'hales_hideout') {
+      if (!this.halesHideout) return;
       if (this.halesHideout.isInputBlocked()) {
         this.advanceMissionDialogue();
         return;
+      }
+      if (this.playerController.position.x > 18) {
+        // Punch/strike Training Ground dummies cleanly
+        const pPos = this.playerController.position;
+        const dmg = Math.round(28 * this.combat.damageMultiplier);
+        if (this.halesHideout.hitTrainingDummyNear(pPos, 3.8, dmg, false, false)) {
+          this.sound.playMeleeHit(pPos);
+          this.particles.emitBurst(pPos.clone().add(new THREE.Vector3(0, 1.2, 0)), 10, 0xf97316, 4.5, 0.35, 1.5, 0.6);
+          this.emitTelemetry();
+          return;
+        }
       }
       const st = this.halesHideout.getNearestStationPrompt();
       if (st) {
         this.triggerHapticFeedback(14);
         this.handleHideoutStationAction(st.station);
+      }
+      return;
+    }
+    if (this.gameMode === 'mission7_part_a' && this.theVault) {
+      if (
+        this.theVault.isInputBlocked() ||
+        this.theVault.isCombatLocked() ||
+        this.theVault.isAscentOrTouchActive() ||
+        this.vaultObservationChoiceOpen ||
+        this.vaultPersonalPodChoiceOpen ||
+        this.vaultHaleReturnChoiceOpen
+      ) {
+        this.advanceMissionDialogue();
+        return;
+      }
+      const fwd = new THREE.Vector3();
+      this.thirdPersonCam.camera.getWorldDirection(fwd).normalize();
+      if (this.theVault.throwHeldDistraction(this.playerController.position, fwd)) {
+        this.sound.playUiClick();
+        this.emitTelemetry();
+        return;
+      }
+      if (this.theVault.handleInteractPress(this.playerController.position)) {
+        this.emitTelemetry();
       }
       return;
     }
@@ -4523,7 +7561,7 @@ export class PhonixEngine {
       );
       if (actRes.collectedFileTitle) {
         this.interactiveWorld.showBanner(
-          `Recovered File · ${actRes.collectedFileTitle} (+40 Embers)`,
+          `Recovered File · ${actRes.collectedFileTitle} (+40 Kindling)`,
           4.2,
         );
         this.emitTelemetry();
@@ -4674,7 +7712,30 @@ export class PhonixEngine {
     return ok;
   }
 
+  public fastTravelToNest(): boolean {
+    if (this.gameMode !== 'open_world') return false;
+    this.playerVehicles.forceStopDriving();
+    this.abilityManager.reset(this.abilityContext);
+    this.worldStream.ensureRegionLoaded('central');
+    this.worldStream.prewarmAround(-93.6, 56);
+    this.playerController.teleportTo(-93.6, 0.55, 56, Math.PI * 0.5);
+    this.worldStream.update(
+      0.016,
+      this.playerController.position,
+      this.thirdPersonCam.camera,
+    );
+    this.thirdPersonCam.resetBehind(
+      this.playerController.facingYaw,
+      this.playerController.position,
+    );
+    this.interactiveWorld.showBanner('Fast Travelled to THE NEST', 3.2);
+    this.markShadowsDirty();
+    this.emitTelemetry();
+    return true;
+  }
+
   public fastTravelToHouse(houseId: string): boolean {
+    if (this.gameMode !== 'open_world') return false;
     const target = this.homeSystem.getHouseSpawnTarget(houseId);
     if (!target) return false;
 
@@ -4699,6 +7760,7 @@ export class PhonixEngine {
   }
 
   public fastTravelToLocation(locationId: string): boolean {
+    if (this.gameMode !== 'open_world') return false;
     const def = DISCOVERY_LOCATIONS.find((l) => l.id === locationId);
     if (!def || !this.interactiveWorld.isDiscovered(locationId)) {
       return false;
@@ -4959,6 +8021,22 @@ export class PhonixEngine {
         audioVolumes: this.sound.getVolumes(),
         mouseSensitivity: this.mouseSensitivity,
         invincible: this.isInvincible,
+        comboCount: this.combat.getMeleeCombo(),
+        comboWindowActive: this.combat.isComboWindowActive(),
+        blazeFistCharge: this.combat.getBlazeFistChargeRatio(),
+        diveCharged: this.combat.diveCharged,
+        sparkCharge: this.startingKit.getSparkChargeRatio(),
+        guardMeter: this.combat.getGuardMeterRatio(),
+        parryFlash: this.combat.getParryFlash(),
+        heatSightActive: this.startingKit.heatSightActive,
+        grabbedLabel: this.startingKit.getGrabbedState()?.label ?? null,
+        pinHoldProgress: this.startingKit.getPinHoldProgress(),
+        isHoldingEnemy: this.startingKit.isHoldingEnemy(),
+        showHitboxes: this.startingKit.showHitboxes,
+        allMovesUnlocked: ALL_MOVE_IDS.every((id) => moveUnlocks.isEnabled(id)),
+        heatSightMarkers: this.startingKit.heatSightActive
+          ? this.computeHeatSightMarkers()
+          : undefined,
       },
       world: {
         currentRegionId: this.cachedRegionId,
@@ -5011,6 +8089,9 @@ export class PhonixEngine {
         effectivePixelRatio: this.appliedEffectivePixelRatio,
         adaptiveResolutionEnabled: this.adaptiveResolutionEnabled,
         postProcessingEnabled: !this.isSoftwareGl && this.qualityConfig.useComposer,
+        skywayActiveVehicles: this.meridianSkyway.getPerfStats().activeVehicles,
+        skywayColliders: this.meridianSkyway.getPerfStats().colliders,
+        worldColliderCount: this.collisionWorld.getColliderCount(),
       },
       mobile: {
         isTouchDevice: this.isTouchDevice,
@@ -5035,19 +8116,142 @@ export class PhonixEngine {
       mission: this.buildMissionTelemetry(pos),
       act2: this.cachedAct2Telemetry,
       heroPowers: this.heroPowers.getSlotStates(),
+      allHeroPowers: this.heroPowers.getAllPowerStates(),
+      equippedLoadout: this.heroPowers.getEquippedLoadout(),
+      ember: {
+        ...this.emberRebirth.getSnapshot(),
+        igniteLearned: Boolean(loadStorySaveCached()?.igniteLearned),
+        ashedOverlayTimer: this.ashedOverlayTimer,
+        ashedTickerText: this.ashedTickerTimer > 0 ? this.ashedTickerText : null,
+        quickWheelOpen: this.quickWheelOpen,
+        quickWheelSelectedSlot: this.quickWheelSelectedSlot,
+        devFusionsEnabled: this.devFusionsEnabled,
+        fusionBanner: this.fusionBannerTimer > 0 ? this.fusionBannerText : null,
+        callInBanner: this.callInBannerTimer > 0 ? this.callInBannerText : null,
+        tutorialToast: this.tutorialToastTimer > 0 ? this.tutorialToastText : null,
+      },
+      sungaze: { ...this.sungaze.getTelemetry() },
       heroChoices: this.cachedHeroChoicesSnapshot,
       sparedAllies: this.cachedSparedAlliesSnapshot,
       cameraComfort: { ...this.cameraComfort },
       cameraDebug: { ...this.thirdPersonCam.getDebugTelemetry() },
+      skywayDebug: {
+        showCollision: this.collisionDebug.enabled,
+        trafficDensity: this.meridianSkyway.getTrafficDensity(),
+        segmentCount: this.meridianSkyway.getSegmentCount(),
+        disconnectedCount: this.skywayValidatorReport?.disconnectedCount ?? 0,
+        corridorViolationCount: this.skywayValidatorReport?.corridorViolationCount ?? 0,
+        fallTestResult: this.skywayFallTestResult,
+        safetyNetSaves: this.meridianSkyway.safetyNetSaves,
+        validationLines: this.buildSkywayValidationLines(),
+      },
+      worldPlanDebug: {
+        showOverlay: this.worldPlanOverlay.isVisible(),
+        roadNodes: this.worldValidatorReport?.roadNodes ?? 0,
+        roadEdges: this.worldValidatorReport?.roadEdges ?? 0,
+        connectedComponents: this.worldValidatorReport?.connectedComponents ?? 1,
+        disconnectedEdges: this.worldValidatorReport?.disconnectedEdges ?? 0,
+        deadEnds: this.worldValidatorReport?.deadEnds ?? 0,
+        overlappingRoadPairs: this.worldValidatorReport?.overlappingRoadPairs ?? 0,
+        futureExpansionGates: this.worldValidatorReport?.futureExpansionGates ?? 0,
+        anchorsChecked: this.worldValidatorReport?.anchorsChecked ?? 0,
+        anchorsOutsideActive: this.worldValidatorReport?.anchorsOutsideActive.length ?? 0,
+        anchorsMissingGround: this.worldValidatorReport?.anchorsMissingGround.length ?? 0,
+        mission6BBridgeReady: this.worldValidatorReport?.mission6BBridgeReady ?? false,
+        mission7AnnexReady: this.worldValidatorReport?.mission7AnnexReady ?? false,
+        mission8SkyReady: this.worldValidatorReport?.mission8SkyReady ?? false,
+        undergroundOverlayVisible: this.worldPlanOverlay.isUndergroundVisible(),
+        sealedDoorsUnlocked: this.devSealedDoorsUnlocked,
+        rooftopRainEnabled: this.atmosphere.isRooftopRainActive(),
+        mission8StormEnabled: this.atmosphere.isMissionStormActive(),
+        undergroundVolumes: this.worldValidatorReport?.underground.volumeCount ?? 0,
+        undergroundIssues: this.worldValidatorReport?.underground.issues ?? [],
+        totalColliders: this.collisionWorld.getColliderCount(),
+        issues: this.worldValidatorReport?.issues ?? [],
+        timestamp: this.worldValidatorReport?.timestamp ?? null,
+      },
     });
+  }
+
+  private computeHeatSightMarkers() {
+    const markers = this._heatMarkersScratch;
+    markers.length = 0;
+    const cam = this.thirdPersonCam.camera;
+    const pPos = this.playerController.position;
+    const maxDistSq = 95 * 95;
+    const proj = this._projScratch;
+
+    const pushProjected = (
+      id: string,
+      kind: 'weak_point' | 'hidden_enemy' | 'danger_person' | 'drone_trail',
+      wx: number,
+      wy: number,
+      wz: number,
+      label?: string,
+    ) => {
+      if (markers.length >= 24) return;
+      const dx = wx - pPos.x;
+      const dy = wy - pPos.y;
+      const dz = wz - pPos.z;
+      if (dx * dx + dy * dy + dz * dz > maxDistSq) return;
+      proj.set(wx, wy, wz).project(cam);
+      if (proj.z >= 1 || proj.z < -1) return;
+      const sx = (proj.x * 0.5 + 0.5) * 100;
+      const sy = (-proj.y * 0.5 + 0.5) * 100;
+      if (sx < -6 || sx > 106 || sy < -6 || sy > 106) return;
+      markers.push({ id, kind, screenX: sx, screenY: sy, label });
+    };
+
+    const extras = this.startingKit.getHeatSightMarkers();
+    for (let i = 0; i < extras.length; i++) {
+      const m = extras[i];
+      if (this.gameMode !== 'training_yard' && m.id.startsWith('ty_')) continue;
+      pushProjected(m.id, m.kind, m.position.x, m.position.y, m.position.z, m.label);
+    }
+
+    const enemies = this.getActiveHostileEnemies();
+    for (let i = 0; i < enemies.length; i++) {
+      const e = enemies[i];
+      if (!e.isAlive()) continue;
+      const wp = e.weakPointOffset;
+      const wx = e.position.x + (wp ? wp.x : 0);
+      const wy = e.position.y + (wp ? wp.y : e.stats.height * 0.78);
+      const wz = e.position.z + (wp ? wp.z : 0);
+      if (e.isHidden) {
+        pushProjected(`hs_hid_${e.id}`, 'hidden_enemy', wx, wy, wz, 'HIDDEN');
+      } else {
+        pushProjected(`hs_wp_${e.id}`, 'weak_point', wx, wy, wz);
+      }
+    }
+
+    if (this.gameMode === 'mission6_part_a' && this.mission6PartA) {
+      const drones = this.mission6PartA.hunterDrones.drones;
+      for (let i = 0; i < drones.length; i++) {
+        const d = drones[i];
+        if (d.dead) continue;
+        pushProjected(
+          `hs_dr_${d.id}`,
+          'drone_trail',
+          d.position.x,
+          d.position.y + 0.6,
+          d.position.z,
+          'HUNTER',
+        );
+      }
+    }
+
+    return markers;
   }
 
   private buildAct2Telemetry(playerPos: THREE.Vector3): Act2Telemetry {
     const save = loadStorySaveCached();
     const hideoutVisited = Boolean(save?.hideoutVisited);
+    const act2Unlocked = Boolean(save?.openWorldUnlocked || hideoutVisited);
     const completedIds = save?.act2Completed ?? [];
     const collectedIds = save?.collectedKillaFiles ?? [];
     const bestMsMap = save?.flightChallengeBestMs ?? {};
+    const vaultFragments = save?.vaultFragments ?? [];
+    const bossOrder = save?.bossOrder ?? [];
 
     const nearbyBuildings =
       this.gameMode === 'open_world'
@@ -5064,7 +8268,7 @@ export class PhonixEngine {
       upgrades: save?.upgrades ?? { ...DEFAULT_UPGRADES },
       hideoutVisited,
       act2Missions: this.act2Landmarks.getMissionSummaries(
-        hideoutVisited,
+        act2Unlocked,
         completedIds,
       ),
       killaFiles: this.openWorldActivities.getKillaFileSummaries(collectedIds),
@@ -5078,53 +8282,70 @@ export class PhonixEngine {
       flightChallenge: this.openWorldActivities.getFlightChallengeHudState(bestMsMap),
       hideoutStationPrompt:
         this.gameMode === 'hales_hideout'
-          ? this.halesHideout.getNearestStationPrompt()
+          ? this.halesHideout?.getNearestStationPrompt() ?? null
           : null,
       nearbyBuildings,
       interludeComingSoon: this.interludeComingSoonTimer > 0,
+      vaultFragments: [...vaultFragments],
+      vaultUnlocked: vaultFragments.length >= 4,
+      bossOrder: [...bossOrder],
+      showTutorialPrompts: save?.showTutorialPrompts ?? true,
+      toneCounts: save?.toneCounts ? { ...save.toneCounts } : { spark: 0, ash: 0, flame: 0 },
+      markSightingsCount: save?.markSightingsCount ?? 0,
+      nest: (() => {
+        const tod = this.halesHideout?.getTimeOfDay() ?? save?.nestTimeOfDay ?? BALANCE.nest.morningResetTime;
+        const heroChoices = save?.choices.heroes ?? {};
+        const crewStatuses = this.halesHideout?.getCrewStatuses() ?? {
+          drake: heroChoices.drake ?? 'locked',
+          emily: heroChoices.emily ?? 'locked',
+          kai: heroChoices.kai ?? 'locked',
+          brian: heroChoices.brian ?? 'locked',
+          mark: heroChoices.mark ?? 'locked',
+        };
+        const out: NestTelemetry = {
+          timeOfDay: tod,
+          clockText: formatNestClock(tod),
+          phase: getNestDayPhase(tod),
+          dayCyclePaused: this.halesHideout?.isDayCyclePaused() ?? Boolean(save?.nestDayCyclePaused),
+          activeSpace: this.halesHideout ? this.halesHideout.getActiveSpaceName(playerPos) : 'Outside',
+          playerX: playerPos.x,
+          playerZ: playerPos.z,
+          unlockedSpaces: save?.nestUnlockedSpaces ?? [],
+          watchedBroadcasts: save?.watchedBroadcasts ?? [],
+          availableBroadcasts: getAvailableNestBroadcasts(
+            completedIds,
+            heroChoices,
+            Boolean(save?.vaultMission7Complete),
+          ),
+          memoryWallCount: save?.memoryWallItems.length ?? 0,
+          memoryWallCapacity: BALANCE.nest.memoryWallCapacity,
+          haleConfession: save?.haleConfession ?? null,
+          vaultMarkerActive: Boolean(save?.confessionShown),
+          training: this.halesHideout?.getTrainingTelemetry() ?? {
+            comboCount: 0,
+            maxCombo: 0,
+            comboWindowRatio: 0,
+            parryCount: 0,
+            dps: 0,
+            totalDamage: 0,
+          },
+          crewStatuses,
+        };
+        return out;
+      })(),
     };
   }
 
   private buildMissionTelemetry(playerPos: THREE.Vector3): MissionTelemetry {
     if (this.gameMode === 'mission1_part_a' && this.missionPartA) {
-      if (this.lastMissionTickResult) {
-        return {
-          mode: 'mission1_part_a',
-          cutsceneActive:
-            this.missionPartA.isInputBlocked() &&
-            !this.missionPartA.isComplete(),
-          partAComplete: false,
-          missionComplete: false,
-          hasKeycard: false,
-          flightEnabled: false,
-          slowMoActive: false,
-          timeFrozen: false,
-          yellowTintStrength: 0,
-          shardDamageFlash: 0,
-          rebirthUnlocked: false,
-          rebirthUsed: this.missionRebirthUsed,
-          rebirthNotice: this.missionPartARebirthNoticeTimer > 0,
-          gameOver: this.missionGameOver,
-          fadeOutAlpha: 0,
-          partLabel: 'Mission 1 · KILLA Labs',
-          altitudeMeters: Math.max(0, Math.round(playerPos.y)),
-          flightLockedReason: this.missionPartA.isInputBlocked()
-            ? null
-            : 'Ceilings too tight inside KILLA Labs',
-          objective: this.lastMissionTickResult.objective,
-          activeDialogue: this.lastMissionTickResult.activeDialogue,
-          interactionPrompt: this.lastMissionTickResult.interactionPrompt,
-          holdInteractProgress: this.lastMissionTickResult.holdInteractProgress,
-          guardsNeutralized: this.lastMissionTickResult.guardsNeutralized,
-          totalGuards: this.lastMissionTickResult.totalGuards,
-          doorsBreached: this.lastMissionTickResult.doorsBreached,
-          elapsedSeconds: Number(
-            this.lastMissionTickResult.elapsedSeconds.toFixed(1),
-          ),
-        };
-      }
       return {
-        ...this.missionPartA.getTelemetrySummary(playerPos, null, null),
+        ...this.missionPartA.getTelemetrySummary(
+          playerPos,
+          this.lastMissionTickResult?.holdInteractProgress ?? null,
+          this.lastMissionTickResult?.interactionPrompt ?? null,
+        ),
+        rebirthUsed: this.missionRebirthUsed,
+        rebirthNotice: this.missionPartARebirthNoticeTimer > 0,
         gameOver: this.missionGameOver,
       };
     }
@@ -5217,11 +8438,127 @@ export class PhonixEngine {
       };
     }
 
+    if (this.gameMode === 'mission6_part_a' && this.mission6PartA) {
+      return {
+        ...this.mission6PartA.getTelemetry(),
+      };
+    }
+
+    if (this.gameMode === 'mission6_part_b' && this.mission6PartB) {
+      return {
+        ...this.mission6PartB.getTelemetry(),
+        powerUnlockBanner:
+          this.powerUnlockBannerTimer > 0 ? this.powerUnlockBannerText : null,
+      };
+    }
+
     if (this.gameMode === 'hales_hideout') {
-      const st = this.halesHideout.getNearestStationPrompt();
+      const save = loadStorySave();
+      const st = this.halesHideout?.getNearestStationPrompt() ?? null;
       return {
         mode: 'hales_hideout',
-        cutsceneActive: this.halesHideout.isInputBlocked(),
+        cutsceneActive: this.halesHideout?.isInputBlocked() ?? false,
+        partAComplete: false,
+        missionComplete: false,
+        hasKeycard: false,
+        flightEnabled: false,
+        slowMoActive: false,
+        timeFrozen: false,
+        yellowTintStrength: 0,
+        shardDamageFlash: 0,
+        rebirthUnlocked: this.isRebirthUnlocked(),
+        rebirthUsed: false,
+        rebirthNotice: false,
+        gameOver: false,
+        fadeOutAlpha: this.halesHideout?.getRestFadeAlpha() ?? 0,
+        partLabel: 'THE NEST',
+        altitudeMeters: 0,
+        flightLockedReason: 'Underground subway station — flight offline',
+        activeCityMarkerLabel: null,
+        objective: save?.confessionShown
+          ? {
+              title: 'Descend to Sublevel -30',
+              detail: 'THE VAULT marker is lit at the base of KILLA Tower.',
+              targetPos: {
+                x: BALANCE.nest.confession.vaultMarkerX,
+                y: BALANCE.nest.confession.vaultMarkerY,
+                z: BALANCE.nest.confession.vaultMarkerZ,
+              },
+              distanceMeters: 0,
+            }
+          : null,
+        activeDialogue: this.halesHideout?.getActiveDialogue() ?? null,
+        activeDialogueChoice: this.confessionChoiceOpen ? NEST_CONFESSION_CHOICE : null,
+        interactionPrompt: st?.label ?? null,
+        holdInteractProgress: null,
+        guardsNeutralized: 0,
+        totalGuards: 0,
+        doorsBreached: 0,
+        elapsedSeconds: 0,
+        confessionComingSoon: false,
+        vaultComingSoon: this.vaultComingSoonOpen,
+      };
+    }
+
+    if (this.gameMode === 'mission7_part_a' && this.theVault) {
+      const vt = this.theVault.getTelemetry();
+      return {
+        mode: 'mission7_part_a',
+        cutsceneActive: this.theVault.isInputBlocked(),
+        partAComplete: vt.showToBeContinued,
+        missionComplete: vt.showToBeContinued,
+        hasKeycard: false,
+        flightEnabled: vt.flightAllowed,
+        slowMoActive: false,
+        timeFrozen: false,
+        yellowTintStrength: 0,
+        shardDamageFlash: 0,
+        rebirthUnlocked: this.isRebirthUnlocked(),
+        rebirthUsed: false,
+        rebirthNotice: false,
+        gameOver: this.missionGameOver,
+        fadeOutAlpha: vt.showSublevel20Card ? 0.92 : 0,
+        partLabel: `THE VAULT · SUBLEVEL ${vt.sublevel}`,
+        altitudeMeters: 0,
+        flightLockedReason: vt.flightAllowed ? null : 'Low ceilings. Flight disabled.',
+        activeCityMarkerLabel: null,
+        objective: {
+          title: vt.partBActive
+            ? `Descend THE VAULT (${vt.sublevel} → -30)`
+            : `Descend THE VAULT (${vt.sublevel} → -20)`,
+          detail: `${vt.roomLabel} · Logs ${vt.logsFound}/${vt.logsTotal}`,
+        },
+        activeDialogue: this.theVault.getActiveDialogue(),
+        activeDialogueChoice: this.vaultObservationChoiceOpen
+          ? VAULT_OBSERVATION_CHOICE
+          : this.vaultPersonalPodChoiceOpen
+            ? VAULT_PERSONAL_POD_CHOICE
+            : this.vaultHaleReturnChoiceOpen
+              ? HALE_RETURN_CHOICE
+              : null,
+        interactionPrompt: this.theVault.getNearestPrompt(this.playerController.position),
+        holdInteractProgress:
+          vt.sootheTargetLabel && vt.sootheProgress > 0
+            ? { label: vt.sootheTargetLabel, progress: vt.sootheProgress }
+            : null,
+        guardsNeutralized: vt.discardsCalmed + vt.discardsKnockedOut,
+        totalGuards: vt.discardsTotal,
+        doorsBreached: 0,
+        elapsedSeconds: this.vaultElapsedSeconds,
+        confessionComingSoon: false,
+        vaultComingSoon: false,
+        vault: {
+          ...vt,
+          showNoiseMeter: vt.showNoiseMeter || this.vaultNoiseForceShow,
+        },
+      };
+    }
+
+    if (this.gameMode === 'service_annex' && this.serviceAnnex) {
+      const hit = this.serviceAnnex.getNearestPrompt(this.playerController.position);
+      return {
+        mode: 'service_annex',
+        cutsceneActive: false,
         partAComplete: false,
         missionComplete: false,
         hasKeycard: false,
@@ -5235,18 +8572,66 @@ export class PhonixEngine {
         rebirthNotice: false,
         gameOver: false,
         fadeOutAlpha: 0,
-        partLabel: "Hale's Hideout",
+        partLabel: 'KILLA TOWER SERVICE ANNEX',
         altitudeMeters: 0,
-        flightLockedReason: "Underground subway station — flight offline",
+        flightLockedReason: 'Low ceilings. Flight disabled.',
         activeCityMarkerLabel: null,
-        objective: null,
-        activeDialogue: this.halesHideout.getActiveDialogue(),
-        interactionPrompt: st?.label ?? null,
+        objective: {
+          title: 'Freight Elevator Hall',
+          detail: 'Sublevels 10-30 access beneath KILLA Tower',
+        },
+        activeDialogue: null,
+        activeDialogueChoice: null,
+        interactionPrompt: hit?.prompt ?? null,
         holdInteractProgress: null,
         guardsNeutralized: 0,
         totalGuards: 0,
         doorsBreached: 0,
         elapsedSeconds: 0,
+        confessionComingSoon: false,
+        vaultComingSoon: false,
+      };
+    }
+
+    if (this.gameMode === 'arena_tunnel' && this.arenaTunnel) {
+      const hit = this.arenaTunnel.getNearestPrompt(
+        this.playerController.position,
+        this.devSealedDoorsUnlocked,
+      );
+      return {
+        mode: 'arena_tunnel',
+        cutsceneActive: false,
+        partAComplete: false,
+        missionComplete: false,
+        hasKeycard: false,
+        flightEnabled: false,
+        slowMoActive: false,
+        timeFrozen: false,
+        yellowTintStrength: 0,
+        shardDamageFlash: 0,
+        rebirthUnlocked: this.isRebirthUnlocked(),
+        rebirthUsed: false,
+        rebirthNotice: false,
+        gameOver: false,
+        fadeOutAlpha: 0,
+        partLabel: 'ARENA QUARTER SERVICE TUNNEL',
+        altitudeMeters: 0,
+        flightLockedReason: 'Low ceilings. Flight disabled.',
+        activeCityMarkerLabel: null,
+        objective: {
+          title: 'Underground Maintenance Tunnel',
+          detail: 'Connects Meridian Arena Stage Shaft ↔ THE VAULT (-16)',
+        },
+        activeDialogue: null,
+        activeDialogueChoice: null,
+        interactionPrompt: hit?.prompt ?? null,
+        holdInteractProgress: null,
+        guardsNeutralized: 0,
+        totalGuards: 0,
+        doorsBreached: 0,
+        elapsedSeconds: 0,
+        confessionComingSoon: false,
+        vaultComingSoon: false,
       };
     }
 
@@ -5276,7 +8661,9 @@ export class PhonixEngine {
       objective: null,
       activeDialogue: this.gameMode === 'open_world' ? this.openWorldComms : null,
       interactionPrompt:
-        this.gameMode === 'open_world' ? this.nearbyFilePrompt : null,
+        this.gameMode === 'open_world'
+          ? (this.activeAnnexTriggerPrompt ?? this.nearbyFilePrompt)
+          : null,
       holdInteractProgress: null,
       guardsNeutralized: 0,
       totalGuards: 0,
@@ -5287,14 +8674,30 @@ export class PhonixEngine {
         this.interludeComingSoonTimer > 0
           ? 'ACT II MISSION LEADS · COMING SOON'
           : this.comingSoonBannerTimer > 0
-            ? "HALE'S HIDEOUT · COMING SOON"
+            ? 'THE NEST · COMING SOON'
             : null,
+      districtBanner:
+        this.gameMode === 'open_world' && this.districtBannerTimer > 0
+          ? this.districtBannerState
+          : null,
+      confessionComingSoon: this.confessionComingSoonOpen,
+      vaultComingSoon: this.vaultComingSoonOpen,
       powerUnlockBanner:
         this.powerUnlockBannerTimer > 0 ? this.powerUnlockBannerText : null,
       cityTickerText: (() => {
         if (this.gameMode !== 'open_world') return null;
-        const completed = loadStorySaveCached()?.act2Completed;
+        const save = loadStorySaveCached();
+        const completed = save?.act2Completed;
+        if (save?.vaultMission7Complete) {
+          return 'KILLA TOWER LOCKDOWN: SUBLEVELS UNDER INVESTIGATION.';
+        }
         if (!completed) return null;
+        if (save?.skywayBridgeStatus === 'closed') {
+          return MISSION6B_LINES.tickerClosed;
+        }
+        if (save?.skywayBridgeStatus === 'reopened') {
+          return MISSION6B_LINES.tickerReopened;
+        }
         if (completed.includes('hollow_city')) {
           return 'MARIONETTE DEFEATED. LOWELL DISTRICT RESIDENTS RECOVERING.';
         }
@@ -5306,6 +8709,24 @@ export class PhonixEngine {
         }
         return null;
       })(),
+      mission7RooftopEnding: this.rooftopEndingActive
+        ? (() => {
+            const save = loadStorySaveCached();
+            return {
+              active: true,
+              stage: this.rooftopEndingStage,
+              summary: {
+                elapsedSeconds: save?.vaultMission7TimeSec ?? this.vaultElapsedSeconds,
+                discardsCalmed: save?.vaultDiscardsCalmed ?? 0,
+                discardsKnockedOut: save?.vaultDiscardsKnockedOut ?? 0,
+                logsFound: save?.vaultLogsFound.length ?? 0,
+                logsTotal: VAULT_ALL_AUDIO_LOGS.length,
+                rosaCalmed: Boolean(save?.rosaCalmed),
+                discardsHarmed: 'none' as const,
+              },
+            };
+          })()
+        : null,
     };
   }
 
@@ -5415,16 +8836,32 @@ export class PhonixEngine {
     ) {
       return;
     }
+    const activeChoiceMission =
+      (this.gameMode === 'mission1_part_a' && this.missionPartA?.isDialogueChoiceActive()) ||
+      (this.gameMode === 'mission1_part_b' && this.missionPartB?.isDialogueChoiceActive()) ||
+      (this.gameMode === 'mission2_part_a' && this.mission2PartA?.isDialogueChoiceActive());
+    if (activeChoiceMission) {
+      if (!e.repeat && (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3')) {
+        e.preventDefault();
+        const tone: DialogueTone =
+          e.code === 'Digit1' ? 'spark' : e.code === 'Digit2' ? 'ash' : 'flame';
+        this.selectDialogueTone(tone);
+      }
+      return;
+    }
     if (this.gameMode === 'hales_hideout') {
+      if (this.confessionChoiceOpen) {
+        return;
+      }
       if (e.code === 'Enter' && !e.repeat) {
         this.advanceMissionDialogue();
         return;
       }
-      if (this.halesHideout.isInputBlocked()) {
+      if (this.halesHideout?.isInputBlocked()) {
         return;
       }
       if (e.code === 'KeyE' && !e.repeat) {
-        const st = this.halesHideout.getNearestStationPrompt();
+        const st = this.halesHideout?.getNearestStationPrompt();
         if (st) {
           this.handleHideoutStationAction(st.station);
           return;
@@ -5529,6 +8966,13 @@ export class PhonixEngine {
       if (this.mission4PartA.isInputBlocked()) {
         return;
       }
+      if (e.code === 'KeyE' && !e.repeat) {
+        if (this.mission4PartA.tryInteract(this.playerController)) {
+          this.sound.playUiClick();
+          this.emitTelemetry();
+          return;
+        }
+      }
     } else if (this.gameMode === 'mission4_part_b' && this.mission4PartB) {
       if ((e.code === 'Enter' || e.code === 'Space') && !e.repeat && this.mission4PartB.isInputBlocked()) {
         this.advanceMissionDialogue();
@@ -5544,6 +8988,13 @@ export class PhonixEngine {
       }
       if (this.mission5PartA.isInputBlocked()) {
         return;
+      }
+      if (e.code === 'KeyH' && !e.repeat) {
+        if (this.mission5PartA.tryAskPassphrase()) {
+          this.sound.playUiClick();
+          this.emitTelemetry();
+          return;
+        }
       }
       if (e.code === 'KeyE' && !e.repeat) {
         const aim = new THREE.Vector3();
@@ -5567,27 +9018,125 @@ export class PhonixEngine {
       if (this.mission5PartB.isInputBlocked()) {
         return;
       }
+    } else if (this.gameMode === 'mission6_part_a' && this.mission6PartA) {
+      if (e.code === 'KeyE') this.keyEHeld = true;
+      if ((e.code === 'Enter' || e.code === 'Space') && !e.repeat && this.mission6PartA.isInputBlocked()) {
+        this.advanceMissionDialogue();
+        return;
+      }
+      if (this.mission6PartA.isInputBlocked()) {
+        return;
+      }
+    } else if (this.gameMode === 'mission6_part_b' && this.mission6PartB) {
+      if (e.code === 'KeyE') this.keyEHeld = true;
+      if (e.code === 'KeyQ') this.keyQHeld = true;
+      if ((e.code === 'Enter' || e.code === 'Space') && !e.repeat && this.mission6PartB.isInputBlocked()) {
+        this.advanceMissionDialogue();
+        return;
+      }
+      if (this.mission6PartB.isInputBlocked()) {
+        return;
+      }
+    } else if (this.gameMode === 'mission7_part_a' && this.theVault) {
+      if (e.code === 'KeyE') {
+        this.keyEHeld = true;
+        if (
+          !e.repeat &&
+          !this.vaultObservationChoiceOpen &&
+          !this.vaultPersonalPodChoiceOpen &&
+          !this.vaultHaleReturnChoiceOpen &&
+          !this.theVault.isInputBlocked()
+        ) {
+          if (this.theVault.handleInteractPress(this.playerController.position)) {
+            this.sound.playUiClick();
+            this.emitTelemetry();
+          }
+        }
+      }
+      if (e.code === 'KeyQ' && !e.repeat && !this.theVault.isInputBlocked() && !this.vaultHaleReturnChoiceOpen) {
+        if (this.theVault.tryParryHollowAttack(this.playerController.position)) {
+          this.sound.playUiClick();
+          this.emitTelemetry();
+        }
+      }
+      if (e.code === 'KeyL' && !e.repeat) {
+        const on = this.theVault.toggleFlashlight();
+        setVaultFlashlightInSave(on);
+        this.sound.playUiToggle();
+        this.emitTelemetry();
+        return;
+      }
+      if (e.code === 'Space' && !e.repeat && !this.theVault.isFlightAllowedHere() && !this.theVault.getActiveDialogue()) {
+        const nowMs = performance.now();
+        if (nowMs - this.vaultLastSpaceTapMs < 360) {
+          this.theVault.showLowCeilingWarning();
+          this.vaultLastSpaceTapMs = 0;
+          this.emitTelemetry();
+        } else {
+          this.vaultLastSpaceTapMs = nowMs;
+        }
+      }
+      if ((e.code === 'Enter' || e.code === 'Space') && !e.repeat && this.theVault.getActiveDialogue()) {
+        this.advanceMissionDialogue();
+        return;
+      }
+      if (
+        this.theVault.isInputBlocked() ||
+        this.theVault.isCombatLocked() ||
+        this.theVault.isAscentOrTouchActive() ||
+        this.vaultObservationChoiceOpen ||
+        this.vaultPersonalPodChoiceOpen ||
+        this.vaultHaleReturnChoiceOpen
+      ) {
+        return;
+      }
+    } else if (this.gameMode === 'service_annex' && this.serviceAnnex) {
+      if (e.code === 'KeyE' && !e.repeat) {
+        const hit = this.serviceAnnex.getNearestPrompt(this.playerController.position);
+        if (hit?.action === 'vault') {
+          this.enterTheVault();
+          return;
+        }
+        if (hit?.action === 'exit') {
+          this.exitServiceAnnex();
+          return;
+        }
+        if (hit?.action === 'terminal') {
+          this.showTutorialToast('KILLA OS Offline — Sublevels 10-30 sealed over 14 years ago.', 3.8);
+          return;
+        }
+      }
+    } else if (this.gameMode === 'arena_tunnel' && this.arenaTunnel) {
+      if (e.code === 'KeyE' && !e.repeat) {
+        const hit = this.arenaTunnel.getNearestPrompt(
+          this.playerController.position,
+          this.devSealedDoorsUnlocked,
+        );
+        if (hit && this.devSealedDoorsUnlocked) {
+          this.exitArenaServiceTunnel(hit.action === 'exit_vault' ? 'vault' : 'arena');
+          return;
+        } else if (hit) {
+          this.showTutorialToast('Bulkhead is sealed. Use Dev Menu "Unlock All Sealed Doors" to inspect.', 3.4);
+          return;
+        }
+      }
     }
     if (
       e.code === 'Space' ||
       e.code === 'Tab' ||
       e.code.startsWith('Arrow') ||
+      (e.altKey && (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3' || e.code === 'Digit4')) ||
       ((e.code === 'ControlLeft' || e.code === 'ControlRight') &&
         this.playerController.isFlying())
     ) {
       e.preventDefault();
     }
-    if (e.code === 'KeyR') {
-      this.resetPlayer();
-      return;
-    }
-
     if (this.playerController.isRiding()) {
       if (this.playerVehicles.isDriving()) {
         this.playerVehicles.handleKeyDown(e.code);
       }
       if (!e.repeat) {
-        if (e.code === 'KeyC' || e.code === 'Tab') {
+        if (e.code === 'Tab') {
           this.toggleRideCamera();
         } else if (e.code === 'KeyF' && this.playerVehicles.isDriving()) {
           this.playerVehicles.honkHorn();
@@ -5607,6 +9156,7 @@ export class PhonixEngine {
       if (
         e.code === 'Space' &&
         (this.gameMode === 'open_world' ||
+          this.gameMode === 'training_yard' ||
           this.gameMode === 'mission2_part_b' ||
           this.gameMode === 'mission3_part_a' ||
           this.gameMode === 'mission3_part_b' ||
@@ -5625,12 +9175,48 @@ export class PhonixEngine {
           this.lastSpaceTapMs = now;
         }
       }
-      if (e.code === 'KeyQ' || e.code === 'KeyV') {
-        this.triggerMelee();
+      if (e.code === 'KeyQ') {
+        this.combat.setGuardHeld(true);
+        return;
+      }
+      if (e.code === 'KeyX') {
+        this.combat.triggerQuake(this.playerController, this.getActiveHostileEnemies());
+        return;
+      }
+      if (e.code === 'KeyR') {
+        if (moveUnlocks.isEnabled('spark_burst')) {
+          this.startingKit.beginSparkCharge();
+        }
+        return;
+      }
+      if (e.code === 'KeyV') {
+        if (moveUnlocks.isEnabled('heat_sight')) {
+          this.startingKit.heatSightActive = !this.startingKit.heatSightActive;
+          this.mission6PartA?.hunterDrones.setHeatSightActive(
+            this.startingKit.heatSightActive,
+          );
+          this.sound.playHeatSightToggle(this.startingKit.heatSightActive);
+          this.emitTelemetry();
+        }
+        return;
+      }
+      if (e.code === 'KeyZ' && !this.playerController.isRiding()) {
+        this.sungaze.press();
         return;
       }
       if (e.code === 'KeyG') {
-        this.triggerGuard();
+        this.keyGHeld = true;
+        return;
+      }
+      if (e.code === 'Tab' && !this.playerController.isRiding()) {
+        if (!this.quickWheelOpen) {
+          this.quickWheelOpen = true;
+          this.playerController.clearInputs();
+          if (document.pointerLockElement === this.renderer.domElement) {
+            document.exitPointerLock?.();
+          }
+          this.emitTelemetry();
+        }
         return;
       }
       if (e.code === 'KeyB') {
@@ -5674,7 +9260,7 @@ export class PhonixEngine {
           );
           if (actRes.collectedFileTitle) {
             this.interactiveWorld.showBanner(
-              `Recovered File · ${actRes.collectedFileTitle} (+40 Embers)`,
+              `Recovered File · ${actRes.collectedFileTitle} (+40 Kindling)`,
               4.2,
             );
             this.emitTelemetry();
@@ -5699,6 +9285,24 @@ export class PhonixEngine {
             }
             this.emitTelemetry();
             return;
+          }
+          const annexTrig = this.campusAnnex.getNearestTrigger(pPos);
+          if (annexTrig) {
+            if (annexTrig.kind === 'service_annex_dock') {
+              if (!annexTrig.locked) this.enterServiceAnnex();
+              else this.showTutorialToast('Visit Dr. Hale at THE NEST after collecting all 4 fragments first.', 4.0);
+              return;
+            }
+            if (annexTrig.kind === 'roof_elevator') {
+              if (!annexTrig.locked) this.devJumpToVaultRoom('r_ascent_shaft');
+              else this.showTutorialToast('Ascent Shaft is locked from the surface.', 3.2);
+              return;
+            }
+            if (annexTrig.kind === 'arena_shaft_door') {
+              if (!annexTrig.locked) this.enterArenaServiceTunnel('arena');
+              else this.showTutorialToast('Meridian Arena Stage Shaft bulkhead is sealed.', 3.4);
+              return;
+            }
           }
           if (this.homeSystem.tryInteract(pPos)) {
             this.emitTelemetry();
@@ -5726,7 +9330,7 @@ export class PhonixEngine {
             return;
           }
         }
-        if (e.code === 'KeyZ' && !e.repeat) {
+        if (e.code === 'KeyN' && !e.repeat) {
           this.useMedkit();
           return;
         }
@@ -5734,43 +9338,34 @@ export class PhonixEngine {
         // Inside missions/hideout, don't hijack E for TK lift unless explicitly triggered
         return;
       }
-      if (
-        e.code === 'Digit1' &&
-        (this.gameMode === 'open_world' ||
-          this.gameMode === 'mission3_part_b' ||
-          this.gameMode === 'mission4_part_a' ||
-          this.gameMode === 'mission4_part_b' ||
-          this.gameMode === 'mission5_part_a') &&
-        this.heroPowers.isSlotUnlocked(1)
-      ) {
-        this.triggerHeroPowerSlot(1);
-        return;
-      }
-      if (
-        e.code === 'Digit2' &&
-        (this.gameMode === 'open_world' ||
-          this.gameMode === 'mission3_part_b' ||
-          this.gameMode === 'mission4_part_a' ||
-          this.gameMode === 'mission4_part_b' ||
-          this.gameMode === 'mission5_part_a' ||
-          this.gameMode === 'mission5_part_b') &&
-        this.heroPowers.isSlotUnlocked(2)
-      ) {
-        this.triggerHeroPowerSlot(2);
-        return;
-      }
-      if (
-        e.code === 'Digit3' &&
-        (this.gameMode === 'open_world' ||
+      const slotDigit =
+        e.code === 'Digit1' ? 1 :
+        e.code === 'Digit2' ? 2 :
+        e.code === 'Digit3' ? 3 :
+        e.code === 'Digit4' ? 4 : 0;
+      if (slotDigit > 0) {
+        if (this.quickWheelOpen) {
+          this.quickWheelSelectedSlot = slotDigit;
+          this.emitTelemetry();
+          return;
+        }
+        if (e.altKey) {
+          this.triggerHeroCallIn(slotDigit);
+          return;
+        }
+        const canUseHeroSlot =
+          this.gameMode === 'open_world' ||
+          this.gameMode === 'training_yard' ||
           this.gameMode === 'mission3_part_b' ||
           this.gameMode === 'mission4_part_a' ||
           this.gameMode === 'mission4_part_b' ||
           this.gameMode === 'mission5_part_a' ||
-          this.gameMode === 'mission5_part_b') &&
-        this.heroPowers.isSlotUnlocked(3)
-      ) {
-        this.triggerHeroPowerSlot(3);
-        return;
+          this.gameMode === 'mission5_part_b' ||
+          this.gameMode === 'mission6_part_a';
+        if (canUseHeroSlot && this.heroPowers.isSlotUnlocked(slotDigit)) {
+          this.triggerHeroPowerSlot(slotDigit);
+          return;
+        }
       }
       this.abilityManager.handleKeyDown(e.code, this.abilityContext);
     }
@@ -5780,8 +9375,26 @@ export class PhonixEngine {
     if (e.code === 'KeyE') {
       this.keyEHeld = false;
     }
+    if (e.code === 'KeyG') {
+      this.keyGHeld = false;
+    }
+    if (e.code === 'Tab' && this.quickWheelOpen) {
+      this.quickWheelOpen = false;
+      this.emitTelemetry();
+    }
     if (e.code === 'KeyQ') {
       this.keyQHeld = false;
+      this.combat.setGuardHeld(false);
+    }
+    if (e.code === 'KeyR' && this.startingKit.isSparkCharging()) {
+      this.thirdPersonCam.camera.getWorldDirection(this._aimScratch).normalize();
+      this._projScratch.copy(this.playerController.position);
+      this._projScratch.y += 1.3;
+      this._projScratch.addScaledVector(this._aimScratch, 0.9);
+      this.startingKit.releaseSparkBurst(this._projScratch, this._aimScratch);
+    }
+    if (e.code === 'KeyZ') {
+      this.sungaze.release();
     }
     this.playerVehicles.handleKeyUp(e.code);
     this.playerController.handleKeyUp(e.code);
@@ -5790,6 +9403,11 @@ export class PhonixEngine {
   private onBlur = (): void => {
     this.keyEHeld = false;
     this.keyQHeld = false;
+    this.keyGHeld = false;
+    this.sungaze.cancelInput();
+    this.quickWheelOpen = false;
+    this.combat.setGuardHeld(false);
+    this.combat.cancelBlazeFistCharge();
     this.touchHoldInteract = false;
     this.abilityManager.lightning.setStreamHeld(false);
     this.abilityManager.fire.setStreamHeld(false);
@@ -5848,6 +9466,12 @@ export class PhonixEngine {
     if (this.gameMode === 'mission5_part_b' && this.mission5PartB?.isInputBlocked()) {
       return;
     }
+    if (this.gameMode === 'mission6_part_a' && this.mission6PartA?.isInputBlocked()) {
+      return;
+    }
+    if (this.gameMode === 'mission6_part_b' && this.mission6PartB?.isInputBlocked()) {
+      return;
+    }
     if (e.pointerType === 'touch') {
       if (this.isMobileMode && this.mobileSettings.touchControlsVisible) {
         return;
@@ -5862,37 +9486,50 @@ export class PhonixEngine {
     }
     if (this.pointerLocked) {
       if (e.button === 0) {
+        // Throw if currently holding a Skyway traffic vehicle or starting-kit object
+        if (this.meridianSkyway.isHoldingVehicle()) {
+          this.thirdPersonCam.camera.getWorldDirection(this._aimScratch).normalize();
+          this.meridianSkyway.throwGrabbedVehicle(this.playerController.position, this._aimScratch);
+          this.emitTelemetry();
+          return;
+        }
+        if (this.startingKit.hasGrabbed()) {
+          this.thirdPersonCam.camera.getWorldDirection(this._aimScratch).normalize();
+          this.startingKit.throwGrabbed(this._aimScratch, this.dynamicObjects);
+          this.emitTelemetry();
+          return;
+        }
         if (this.gameMode === 'mission2_part_b' && this.mission2PartB) {
           if (this.mission2PartB.onPlayerAttackTriggered(this.playerController)) {
             this.emitTelemetry();
             return;
           }
         }
-        if (!this.abilityManager.telekinesis.hasHeldObject()) {
-          if (this.abilityManager.getSelectedId() === 'lightning') {
-            this.abilityManager.lightning.setStreamHeld(true);
-          } else if (this.abilityManager.getSelectedId() === 'fire') {
-            this.abilityManager.fire.setStreamHeld(true);
-          }
-        }
-        const usedAbility = this.abilityManager.handlePrimaryClick(
-          this.abilityContext,
-        );
-        if (!usedAbility) {
-          this.triggerMelee();
-        }
+        // Start Blaze Fist charge (released quickly = combo strike; held = Blaze Fist!)
+        this.combat.beginBlazeFistCharge();
         return;
       }
       if (e.button === 2) {
-        // Right click picks up / drops crates, desks, and chairs in Mission 1 (and anywhere TK is active)
-        if (
-          this.abilityManager.telekinesis.tryLiftPropWithRightClick(
-            this.abilityContext,
-          )
-        ) {
-          return;
+        if (this.gameMode === 'mission7_part_a' && this.theVault) {
+          if (this.theVault.tryCatchHollowDebris(this.playerController.position)) {
+            this.sound.playUiClick();
+            this.emitTelemetry();
+            return;
+          }
         }
-        this.triggerMelee();
+        if (moveUnlocks.isEnabled('grab_throw')) {
+          this.thirdPersonCam.camera.getWorldDirection(this._aimScratch).normalize();
+          const grabbed = this.startingKit.tryGrab(
+            this.playerController.position,
+            this._aimScratch,
+            this.getActiveHostileEnemies(),
+            this.dynamicObjects,
+          );
+          if (!grabbed) {
+            this.meridianSkyway.tryGrabVehicle(this.playerController.position, this._aimScratch);
+          }
+          this.emitTelemetry();
+        }
         return;
       }
     }
@@ -5905,6 +9542,68 @@ export class PhonixEngine {
       return;
     }
     if (e.button === 0) {
+      if (this.pointerLocked && this.combat.isBlazeFistCharging()) {
+        const hit = this.combat.releaseBlazeFistOrCombo(
+          this.thirdPersonCam.camera,
+          this.playerController,
+          this.getActiveHostileEnemies(),
+          this.dynamicObjects,
+        );
+        if (hit && this.gameMode === 'mission2_part_b' && this.mission2PartB) {
+          this.mission2PartB.onPlayerAttackTriggered(this.playerController);
+        } else if (hit && this.gameMode === 'mission2_part_a' && this.mission2PartA) {
+          this.thirdPersonCam.camera.getWorldDirection(this._aimScratch).normalize();
+          this._projScratch.copy(this.playerController.position).addScaledVector(this._aimScratch, 2.0);
+          this._projScratch.y += 1.1;
+          this.mission2PartA.handlePlayerImpact(this._projScratch, this._aimScratch, 3.8, 60);
+        } else if (hit && this.gameMode === 'mission3_part_a' && this.mission3PartA) {
+          this.thirdPersonCam.camera.getWorldDirection(this._aimScratch).normalize();
+          this._projScratch.copy(this.playerController.position).addScaledVector(this._aimScratch, 2.2);
+          this._projScratch.y += 1.1;
+          this.mission3PartA.handlePlayerImpact(this._projScratch, 4.4, 58 * this.combat.damageMultiplier);
+        } else if (hit && this.gameMode === 'mission3_part_b' && this.mission3PartB) {
+          this.thirdPersonCam.camera.getWorldDirection(this._aimScratch).normalize();
+          this._projScratch.copy(this.playerController.position).addScaledVector(this._aimScratch, 2.4);
+          this._projScratch.y += 1.1;
+          this.mission3PartB.handlePlayerImpact(this._projScratch, 4.6, 60 * this.combat.damageMultiplier);
+        } else if (hit && this.gameMode === 'mission4_part_a' && this.mission4PartA) {
+          this.thirdPersonCam.camera.getWorldDirection(this._aimScratch).normalize();
+          this._projScratch.copy(this.playerController.position).addScaledVector(this._aimScratch, 2.2);
+          this._projScratch.y += 1.1;
+          this.mission4PartA.handlePlayerImpact(this._projScratch, 4.2, 52 * this.combat.damageMultiplier);
+        } else if (hit && this.gameMode === 'mission4_part_b' && this.mission4PartB) {
+          this.thirdPersonCam.camera.getWorldDirection(this._aimScratch).normalize();
+          this._projScratch.copy(this.playerController.position).addScaledVector(this._aimScratch, 2.4);
+          this._projScratch.y += 1.1;
+          this.mission4PartB.handlePlayerImpact(this._projScratch, 4.6, 56 * this.combat.damageMultiplier);
+        } else if (hit && this.gameMode === 'mission5_part_a' && this.mission5PartA) {
+          this.thirdPersonCam.camera.getWorldDirection(this._aimScratch).normalize();
+          this._projScratch.copy(this.playerController.position).addScaledVector(this._aimScratch, 2.1);
+          this._projScratch.y += 1.1;
+          this.mission5PartA.applyPlayerAttackAt(this._projScratch, 3.8, 48 * this.combat.damageMultiplier);
+        } else if (hit && this.gameMode === 'mission5_part_b' && this.mission5PartB) {
+          this.thirdPersonCam.camera.getWorldDirection(this._aimScratch).normalize();
+          this._projScratch.copy(this.playerController.position).addScaledVector(this._aimScratch, 2.4);
+          this._projScratch.y += 1.1;
+          this.mission5PartB.handlePlayerImpact(this._projScratch, 4.4, 54 * this.combat.damageMultiplier);
+        } else if (hit && this.gameMode === 'mission6_part_a' && this.mission6PartA) {
+          this.thirdPersonCam.camera.getWorldDirection(this._aimScratch).normalize();
+          this._projScratch.copy(this.playerController.position).addScaledVector(this._aimScratch, 2.8);
+          this._projScratch.y += 1.1;
+          this.mission6PartA.handlePlayerImpact(this._projScratch, 4.2, 42 * this.combat.damageMultiplier);
+        } else if (hit && this.gameMode === 'mission6_part_b' && this.mission6PartB) {
+          this.thirdPersonCam.camera.getWorldDirection(this._aimScratch).normalize();
+          this._projScratch.copy(this.playerController.position).addScaledVector(this._aimScratch, 2.8);
+          this._projScratch.y += 1.1;
+          this.mission6PartB.handlePlayerImpact(this._projScratch, 4.4, 46 * this.combat.damageMultiplier);
+        } else if (hit && this.gameMode === 'open_world') {
+          this.thirdPersonCam.camera.getWorldDirection(this._aimScratch).normalize();
+          this._projScratch.copy(this.playerController.position).addScaledVector(this._aimScratch, 1.8);
+          this._projScratch.y += 1.0;
+          this.openWorldActivities.handlePlayerPowerOrStrikeImpact(this._projScratch, 3.6, 45 * this.combat.damageMultiplier);
+          this.checkCivicAssist(this._projScratch, 3.6, 45 * this.combat.damageMultiplier);
+        }
+      }
       this.abilityManager.lightning.setStreamHeld(false);
       this.abilityManager.fire.setStreamHeld(false);
     }
@@ -5945,6 +9644,12 @@ export class PhonixEngine {
       return;
     }
     if (this.gameMode === 'mission5_part_b' && this.mission5PartB?.isInputBlocked()) {
+      return;
+    }
+    if (this.gameMode === 'mission6_part_a' && this.mission6PartA?.isInputBlocked()) {
+      return;
+    }
+    if (this.gameMode === 'mission6_part_b' && this.mission6PartB?.isInputBlocked()) {
       return;
     }
     if (
@@ -6069,6 +9774,147 @@ export class PhonixEngine {
           }
         }
 
+        // Starting Kit hit-pause & fist glow & pooled VFX update
+        if (this.startingKit.hitstopTimer > 0) {
+          this.startingKit.hitstopTimer = Math.max(0, this.startingKit.hitstopTimer - dt);
+        }
+        if (this.ashedOverlayTimer > 0) this.ashedOverlayTimer = Math.max(0, this.ashedOverlayTimer - dt);
+        if (this.ashedTickerTimer > 0) this.ashedTickerTimer = Math.max(0, this.ashedTickerTimer - dt);
+        if (this.fusionBannerTimer > 0) this.fusionBannerTimer = Math.max(0, this.fusionBannerTimer - dt);
+        if (this.callInBannerTimer > 0) this.callInBannerTimer = Math.max(0, this.callInBannerTimer - dt);
+        if (this.tutorialToastTimer > 0) this.tutorialToastTimer = Math.max(0, this.tutorialToastTimer - dt);
+
+        if (!this.isPaused && !this.missionGameOver && this.gameMode !== 'title' && this.gameMode !== 'story_transition') {
+          this.emberRebirth.update(dt);
+          const igniteRes = this.emberRebirth.tickIgniteHold(
+            dt,
+            this.keyGHeld,
+            this.playerController.health,
+          );
+          if (igniteRes.triggered) {
+            if (this.gameMode === 'mission6_part_b' && this.mission6PartB) {
+              this.mission6PartB.notifySyncIgniteFired();
+            }
+            this.playerController.health = igniteRes.newHealth;
+            const effMax = this.emberRebirth.getEffectiveMaxHealth(this.baseMaxHealth);
+            this.playerController.setMaxHealth(effMax);
+            this.fireRebirthBurst(false);
+            this.playerCharacter.setBurnoutState(
+              this.emberRebirth.burnoutActive,
+              this.atmosphere.getElapsedTime(),
+            );
+            this.emitTelemetry();
+          }
+          this.playerCharacter.setBurnoutState(
+            this.emberRebirth.burnoutActive,
+            this.atmosphere.getElapsedTime(),
+          );
+
+          // Afterburn & Stopped Clock timers
+          if (this.afterburnTimer > 0) {
+            this.afterburnTimer = Math.max(0, this.afterburnTimer - dt);
+            this.afterburnTrailTimer -= dt;
+            if (this.afterburnTrailTimer <= 0) {
+              this.afterburnTrailTimer = 0.09;
+              const trailPos = this.playerController.position.clone().add(new THREE.Vector3(0, 0.35, 0));
+              this.particles.emitBurst(trailPos, 5, 0xf97316, 2.2, 0.38, 0.2, 1.0);
+              const tDmg = BALANCE.heroPowers.brian.spare.trailDamagePerSec * 0.09;
+              const tRad = BALANCE.heroPowers.brian.spare.trailRadiusMeters;
+              for (const e of this.getActiveHostileEnemies()) {
+                if (e.position.distanceTo(trailPos) <= tRad) {
+                  e.onDamage({
+                    targetId: e.id,
+                    amount: tDmg,
+                    hitPoint: e.position.clone().add(new THREE.Vector3(0, 1.0, 0)),
+                    direction: new THREE.Vector3(0, 1, 0),
+                    sourceAbility: 'fire',
+                    chainDepth: 0,
+                  });
+                }
+              }
+            }
+          }
+          if (this.stoppedClockTimer > 0) {
+            this.stoppedClockTimer = Math.max(0, this.stoppedClockTimer - dt);
+            if (this.stoppedClockTimer <= 0) {
+              this.sound.setTimeFrozenSound(false);
+              this.sound.playExplosionAt(0, 'medium', this.playerController.position);
+              for (const stored of this.stoppedClockStoredHits) {
+                this.scene.remove(stored.orb);
+                if (stored.target.isAlive()) {
+                  stored.target.onDamage({
+                    targetId: stored.target.id,
+                    amount: stored.amount,
+                    hitPoint: stored.point,
+                    direction: new THREE.Vector3(0, 1, 0),
+                    sourceAbility: 'fire',
+                    chainDepth: 0,
+                  });
+                }
+                this.particles.emitBurst(stored.point, 12, 0xef4444, 7.5, 0.45, 1.2, 1.2);
+              }
+              this.stoppedClockStoredHits = [];
+            }
+          }
+          if (this.bridgeReopenTimer > 0) {
+            this.bridgeReopenTimer = Math.max(0, this.bridgeReopenTimer - dt);
+            if (this.bridgeReopenTimer <= 0) {
+              updateStoryCheckpoint('open_world', { skywayBridgeStatus: 'reopened' });
+              this.act2Landmarks.setTempoDefeated(true, true);
+              this.cachedAct2Telemetry = null;
+              this.interactiveWorld.showBanner(MISSION6B_LINES.tickerReopened, 4.5);
+              this.emitTelemetry();
+            }
+          }
+        }
+        const afterburnScale =
+          this.afterburnTimer > 0 ? BALANCE.heroPowers.brian.spare.worldTimeScale : 1.0;
+        const stoppedScale = this.stoppedClockTimer > 0 ? 0.0 : 1.0;
+        const worldDt =
+          dt *
+          this.emberRebirth.getWorldTimeScale(this.quickWheelOpen) *
+          this.sungaze.getWorldTimeScale() *
+          afterburnScale *
+          stoppedScale;
+
+        if (!this.isPaused && !this.missionGameOver && this.gameMode !== 'title' && this.gameMode !== 'story_transition') {
+          this.sungaze.update(worldDt, dt);
+          this.playerCharacter.setSungazeEyeState(
+            this.sungaze.eyeState,
+            this.sungaze.eyeIntensity,
+          );
+          const afterburnSpeedMult =
+            this.afterburnTimer > 0 ? BALANCE.heroPowers.brian.spare.sprintSpeedMult : 1.0;
+          this.playerController.externalMoveSpeedMult =
+            this.sungaze.getMoveSpeedMultiplier() *
+            this.heroPowers.getPassiveSpeedMultiplier() *
+            afterburnSpeedMult;
+          if (this.daybreakCamTimer > 0) {
+            this.daybreakCamTimer = Math.max(0, this.daybreakCamTimer - dt);
+          }
+        } else {
+          this.playerController.externalMoveSpeedMult = 1.0;
+        }
+
+        const fistGlow = Math.max(
+          this.combat.getBlazeFistChargeRatio(),
+          this.combat.diveCharged ? 0.65 : 0,
+        );
+        this.playerCharacter.setFistGlow(fistGlow, this.combat.diveCharged ? 0xffaa00 : 0xff6a00);
+        if (!this.isPaused && this.gameMode !== 'title' && this.gameMode !== 'story_transition') {
+          this.thirdPersonCam.camera.getWorldDirection(this._aimScratch).normalize();
+          this.startingKit.update(
+            dt,
+            this.playerController.position,
+            this._aimScratch,
+            this.playerController.isDashing(),
+            this.getActiveHostileEnemies(),
+          );
+          if (this.startingKit.isHoldingEnemy()) {
+            this.startingKit.tickPinHeldEnemy(dt, this.keyEHeld || this.touchHoldInteract);
+          }
+        }
+
         if (this.gameMode === 'title' || this.gameMode === 'story_transition') {
           // Minimal nocturnal skyline idle behind TitleScreen / Story Transition cards
           this.thirdPersonCam.yaw += dt * 0.055;
@@ -6101,9 +9947,10 @@ export class PhonixEngine {
             this.lastDrawCalls = this.renderer.info.render.calls;
           }
         } else if (this.gameMode === 'mission1_part_a' && this.missionPartA) {
-          this.disturbances.update(dt);
+          const m1aSimDt = dt * this.missionPartA.getParrySlowMoScale();
+          this.disturbances.update(m1aSimDt);
           if (!this.missionPartA.isInputBlocked()) {
-            this.abilityManager.update(dt, this.abilityContext);
+            this.abilityManager.update(m1aSimDt, this.abilityContext);
           }
 
           const animState = {
@@ -6117,9 +9964,9 @@ export class PhonixEngine {
             forcedExpression: null,
           };
 
-          this.playerController.update(dt, this.thirdPersonCam.yaw, animState);
+          this.playerController.update(m1aSimDt, this.thirdPersonCam.yaw, animState);
           const guards = this.missionPartA.getGuards();
-          this.dynamicObjects.update(dt, guards);
+          this.dynamicObjects.update(m1aSimDt, guards);
 
           this.missionRebirthInvulnTimer = Math.max(
             0,
@@ -6145,16 +9992,16 @@ export class PhonixEngine {
               true,
               this.missionPartA.getAlarmIntensity(),
             );
-            this.atmosphere.update(dt, pPos);
+            this.atmosphere.update(m1aSimDt, pPos);
 
             if (this.playerController.health <= 0) {
               this.handleMissionHealthDepleted();
             }
-            this.combat.update(dt, this.playerController, () =>
+            this.combat.update(m1aSimDt, this.playerController, () =>
               this.handleMissionHealthDepleted(),
             );
-            this.explosionSystem.update(dt);
-            this.particles.update(dt);
+            this.explosionSystem.update(m1aSimDt);
+            this.particles.update(m1aSimDt);
 
             const shake = this.combat.consumeCameraShake();
             if (shake > 0) {
@@ -7069,6 +10916,147 @@ export class PhonixEngine {
             this.telemetryElapsed = 0;
             this.emitTelemetry();
           }
+        } else if (this.gameMode === 'mission6_part_a' && this.mission6PartA) {
+          const timeScale = this.mission6PartA.getPlayerTimeScale();
+          const pDt = dt * timeScale;
+          const isFrozen = this.mission6PartA.isTimeFrozen();
+          if (!isFrozen) {
+            this.meridianSkyway.update(
+              dt,
+              this.playerController.position,
+              0.85,
+              this.skywayTrafficCallbacks,
+            );
+          }
+          this.updateSkywayDebug(dt);
+          if (!this.mission6PartA.isInputBlocked()) {
+            this.abilityManager.restoreEnergy(11.0 * dt);
+            this.abilityManager.update(pDt, this.abilityContext);
+            const animState = {
+              ...this.abilityManager.getAnimationState(),
+              meleeAnimTimer: this.combat.getMeleeAnimTimer(),
+              meleeCombo: this.combat.getMeleeCombo(),
+              isGuarding: this.combat.isGuarding(),
+              damageFlash: this.combat.getDamageFlash(),
+              lookPitch: (this.thirdPersonCam.pitch - 0.24) * 0.55,
+              lookYawOffset: undefined,
+              forcedExpression: null,
+            };
+            this.playerController.update(
+              pDt,
+              this.thirdPersonCam.yaw,
+              animState,
+              this.thirdPersonCam.pitch,
+            );
+          }
+          this.mission6PartA.hunterDrones.setHeatSightActive(
+            this.startingKit.heatSightActive,
+          );
+          this.mission6PartA.update(dt, this.keyEHeld, this.playerController.isDashing());
+          if (!isFrozen) {
+            this.explosionSystem.update(dt);
+            this.particles.update(dt);
+          }
+          if (this.mission6PartA.phase === 'to_be_continued') {
+            this.startMission6PartB('mission6_part_b_boss');
+            return;
+          }
+          const camOverride6 = this.mission6PartA.getCameraOverride();
+          const state6 = this.playerController.getMovementState();
+          this.thirdPersonCam.update(
+            dt,
+            this.playerController.position,
+            state6 === 'Sprinting' || this.playerController.isDashing(),
+            state6 === 'Fast Flight' || this.playerController.isFlying(),
+            undefined,
+            false,
+            undefined,
+            camOverride6 ?? undefined,
+            this.fillCameraContext(false),
+          );
+
+          this.renderer.info.reset();
+          if (this.composer && this.qualityConfig.useComposer && !this.isSoftwareGl) {
+            this.composer.render();
+          } else {
+            this.renderer.render(this.scene, this.thirdPersonCam.camera);
+          }
+          this.lastDrawCalls = this.renderer.info.render.calls;
+
+          this.telemetryElapsed += delta;
+          if (this.telemetryElapsed >= 0.1) {
+            this.telemetryElapsed = 0;
+            this.emitTelemetry();
+          }
+        } else if (this.gameMode === 'mission6_part_b' && this.mission6PartB) {
+          if (!this.mission6PartB.isInputBlocked()) {
+            this.abilityManager.restoreEnergy(11.0 * dt);
+            this.abilityManager.update(dt, this.abilityContext);
+            const animState = {
+              ...this.abilityManager.getAnimationState(),
+              meleeAnimTimer: this.combat.getMeleeAnimTimer(),
+              meleeCombo: this.combat.getMeleeCombo(),
+              isGuarding: this.combat.isGuarding(),
+              damageFlash: this.combat.getDamageFlash(),
+              lookPitch: (this.thirdPersonCam.pitch - 0.24) * 0.55,
+              lookYawOffset: undefined,
+              forcedExpression: null,
+            };
+            this.playerController.update(
+              dt,
+              this.thirdPersonCam.yaw,
+              animState,
+              this.thirdPersonCam.pitch,
+            );
+            if (this.playerController.isDashing()) {
+              this.mission6PartB.recordFlameDashTrail(this.playerController.position);
+            }
+          }
+          this.mission6PartB.update(dt, this.keyEHeld, this.keyQHeld);
+          this.meridianSkyway.update(
+            dt,
+            this.playerController.position,
+            0.55,
+            this.skywayTrafficCallbacks,
+          );
+          if (!this.mission6PartB.isFrozenWorldActive()) {
+            this.explosionSystem.update(dt);
+          }
+          this.particles.update(dt);
+          const camOverride6B = this.mission6PartB.getCameraOverride();
+          if (
+            (this.mission6PartB.phase === 'choice_moment' ||
+              this.mission6PartB.phase === 'complete') &&
+            document.pointerLockElement === this.renderer.domElement
+          ) {
+            document.exitPointerLock?.();
+          }
+          const state6B = this.playerController.getMovementState();
+          this.thirdPersonCam.update(
+            dt,
+            this.playerController.position,
+            state6B === 'Sprinting' || this.playerController.isDashing(),
+            state6B === 'Fast Flight' || this.playerController.isFlying(),
+            undefined,
+            false,
+            undefined,
+            camOverride6B ?? undefined,
+            this.fillCameraContext(false),
+          );
+
+          this.renderer.info.reset();
+          if (this.composer && this.qualityConfig.useComposer && !this.isSoftwareGl) {
+            this.composer.render();
+          } else {
+            this.renderer.render(this.scene, this.thirdPersonCam.camera);
+          }
+          this.lastDrawCalls = this.renderer.info.render.calls;
+
+          this.telemetryElapsed += delta;
+          if (this.telemetryElapsed >= 0.1) {
+            this.telemetryElapsed = 0;
+            this.emitTelemetry();
+          }
         } else if (this.gameMode === 'mission5_part_b' && this.mission5PartB) {
           const wasClocktower = this.city.root.visible;
           const nowClocktower = this.mission5PartB.isClocktowerDefeatActive();
@@ -7164,6 +11152,7 @@ export class PhonixEngine {
             dt,
             this.playerController,
             this.keyEHeld || this.touchHoldInteract,
+            this.startingKit.heatSightActive,
           );
           this.lastMission3CamOverride = m3Cam;
           const m3Sum = this.mission3PartA.getTelemetrySummary(
@@ -7334,10 +11323,10 @@ export class PhonixEngine {
             this.telemetryElapsed = 0;
             this.emitTelemetry();
           }
-        } else if (this.gameMode === 'hales_hideout') {
+        } else if (this.gameMode === 'hales_hideout' && this.halesHideout) {
           this.disturbances.update(dt);
           this.abilityManager.update(dt, this.abilityContext);
-          const blocked = this.halesHideout.isInputBlocked() || this.isHideoutOverlayOpen;
+          const blocked = this.halesHideout.isInputBlocked() || this.isHideoutOverlayOpen || this.confessionChoiceOpen;
           this.playerController.setCutsceneLock(blocked, false);
           const animState = {
             ...this.abilityManager.getAnimationState(),
@@ -7356,8 +11345,27 @@ export class PhonixEngine {
             this.thirdPersonCam.pitch,
           );
           const pPos = this.playerController.position;
-          const hideoutRes = this.halesHideout.update(dt, pPos);
+          const hideoutRes = this.halesHideout.update(worldDt, pPos, (_origin, dmg) => {
+            if (this.combat.isGuarding()) {
+              this.halesHideout?.recordTrainingParry();
+              this.sound.playHeavyChunkHit();
+              this.particles.emitBurst(pPos.clone().add(new THREE.Vector3(0, 1.2, 0)), 12, 0x38bdf8, 5, 0.35, 2, 0.7);
+              return;
+            }
+            if (!this.isInvincible) {
+              this.combat.damagePlayer(dmg, this.playerController);
+            }
+          });
           this.lastHideoutCutsceneCam = hideoutRes.cutsceneCamera;
+          if (this.halesHideout.isTrainingDroneActive()) {
+            const dPos = this.halesHideout.getTrainingDronePosition();
+            if (pPos.distanceTo(dPos) <= 2.6) {
+              this.halesHideout.completeTrainingDroneCatch();
+              this.sound.playRebirthFlame();
+              this.particles.emitBurst(dPos, 24, 0xf59e0b, 7.5, 0.55, 2, 1.2);
+              this.emitTelemetry();
+            }
+          }
 
           this.atmosphere.setIndoorMissionOverride(true, 0);
           this.atmosphere.update(dt, pPos);
@@ -7429,6 +11437,269 @@ export class PhonixEngine {
             this.telemetryElapsed = 0;
             this.emitTelemetry();
           }
+        } else if (this.gameMode === 'service_annex' && this.serviceAnnex) {
+          this.abilityManager.update(dt, this.abilityContext);
+          const animState = {
+            ...this.abilityManager.getAnimationState(),
+            meleeAnimTimer: 0,
+            meleeCombo: 0,
+            isGuarding: false,
+            damageFlash: 0,
+            lookPitch: (this.thirdPersonCam.pitch - 0.24) * 0.55,
+            lookYawOffset: undefined,
+            forcedExpression: null,
+          };
+          this.playerController.update(dt, this.thirdPersonCam.yaw, animState, this.thirdPersonCam.pitch);
+          this.serviceAnnex.update(dt);
+          this.atmosphere.setIndoorMissionOverride(true, 0);
+          this.atmosphere.update(dt, this.playerController.position);
+          this.telemetryElapsed += dt;
+          if (this.telemetryElapsed >= 0.1) {
+            this.telemetryElapsed = 0;
+            this.emitTelemetry();
+          }
+        } else if (this.gameMode === 'arena_tunnel' && this.arenaTunnel) {
+          this.abilityManager.update(dt, this.abilityContext);
+          const animState = {
+            ...this.abilityManager.getAnimationState(),
+            meleeAnimTimer: 0,
+            meleeCombo: 0,
+            isGuarding: false,
+            damageFlash: 0,
+            lookPitch: (this.thirdPersonCam.pitch - 0.24) * 0.55,
+            lookYawOffset: undefined,
+            forcedExpression: null,
+          };
+          this.playerController.update(dt, this.thirdPersonCam.yaw, animState, this.thirdPersonCam.pitch);
+          this.arenaTunnel.update(dt, this.playerController.position);
+          this.atmosphere.setIndoorMissionOverride(true, 0);
+          this.atmosphere.update(dt, this.playerController.position);
+          this.telemetryElapsed += dt;
+          if (this.telemetryElapsed >= 0.1) {
+            this.telemetryElapsed = 0;
+            this.emitTelemetry();
+          }
+        } else if (this.gameMode === 'mission7_part_a' && this.theVault) {
+          const blocked =
+            this.theVault.isInputBlocked() ||
+            this.theVault.isAscentOrTouchActive() ||
+            this.vaultObservationChoiceOpen ||
+            this.vaultPersonalPodChoiceOpen ||
+            this.vaultHaleReturnChoiceOpen;
+          this.vaultElapsedSeconds += dt;
+          this.theVault.setMuted(this.sound.isMuted());
+
+          // Dynamic corridor vs Atrium shaft flight lock
+          const flightAllowed = this.theVault.isFlightAllowedHere();
+          if (flightAllowed !== this.vaultLastFlightAllowed) {
+            this.vaultLastFlightAllowed = flightAllowed;
+            this.abilityManager.flight.setFlightLocked(
+              flightAllowed ? null : 'Low ceilings. Flight disabled.',
+              this.abilityContext,
+            );
+          }
+
+          if (!blocked) {
+            this.abilityManager.update(dt, this.abilityContext);
+            const animState = {
+              ...this.abilityManager.getAnimationState(),
+              meleeAnimTimer: this.combat.getMeleeAnimTimer(),
+              meleeCombo: this.combat.getMeleeCombo(),
+              isGuarding: this.combat.isGuarding(),
+              damageFlash: this.combat.getDamageFlash(),
+              lookPitch: (this.thirdPersonCam.pitch - 0.24) * 0.55,
+              lookYawOffset: undefined,
+              forcedExpression: null,
+            };
+            this.playerController.update(
+              dt,
+              this.thirdPersonCam.yaw,
+              animState,
+              this.thirdPersonCam.pitch,
+            );
+            // Slow movement gently inside flooded server water
+            if (this.theVault.isInFloodedWater() && !this.playerController.isFlying()) {
+              const wMult = BALANCE.vault.floodedHazard.waterSpeedMult;
+              this.playerController.velocity.x *= wMult;
+              this.playerController.velocity.z *= wMult;
+            }
+          }
+
+          const pPos = this.playerController.position;
+          const cam = this.thirdPersonCam.camera;
+          cam.getWorldDirection(this.audioCamDirScratch);
+          const horizSpd = Math.hypot(
+            this.playerController.velocity.x,
+            this.playerController.velocity.z,
+          );
+          const isCrouching = this.playerController.isCrouching();
+          const isMoving = !blocked && horizSpd > 0.35;
+          const moveState = this.playerController.getMovementState();
+          const isSprinting = !blocked && moveState === 'Sprinting';
+
+          this.theVault.update(
+            dt,
+            pPos,
+            this.audioCamDirScratch,
+            isCrouching,
+            isMoving,
+            isSprinting,
+            !blocked && (this.keyEHeld || this.touchHoldInteract),
+            this.startingKit.heatSightActive,
+          );
+
+          this.heroPowers.update(dt);
+          this.combat.update(dt, this.playerController, () => {
+            this.playerController.revive();
+            const sub = this.theVault?.getTelemetry().sublevel ?? -10;
+            const respawnSub: VaultSublevelJumpId = sub <= -15 ? -15 : -10;
+            const respawnPos = this.theVault!.getSublevelSpawnWorldPos(respawnSub);
+            this.playerController.teleportTo(
+              respawnPos.x,
+              respawnPos.y,
+              respawnPos.z,
+              Math.PI,
+            );
+          });
+          this.atmosphere.setIndoorMissionOverride(true, 0);
+          this.atmosphere.update(dt, pPos);
+          this.particles.update(dt);
+
+          this.sound.updateListener(
+            cam.position,
+            this.audioCamDirScratch.x,
+            this.audioCamDirScratch.y,
+            this.audioCamDirScratch.z,
+            cam.up.x,
+            cam.up.y,
+            cam.up.z,
+          );
+
+          const camShake = this.combat.consumeCameraShake();
+          if (camShake > 0) this.thirdPersonCam.addShake(camShake);
+          this.thirdPersonCam.update(
+            dt,
+            pPos,
+            isSprinting || moveState === 'Fast Flight',
+            this.playerController.isFlying(),
+            undefined,
+            true,
+            undefined,
+            undefined,
+            this.fillCameraContext(true),
+          );
+          const hollowCam = this.theVault.getHollowCutsceneCameraOverride();
+          if (hollowCam) {
+            this.thirdPersonCam.camera.position.lerp(hollowCam.position, Math.min(1, dt * 3.0));
+            this.thirdPersonCam.camera.lookAt(hollowCam.lookAt);
+            if (typeof hollowCam.fov === 'number' && Math.abs(this.thirdPersonCam.camera.fov - hollowCam.fov) > 0.1) {
+              this.thirdPersonCam.camera.fov = THREE.MathUtils.lerp(this.thirdPersonCam.camera.fov, hollowCam.fov, Math.min(1, dt * 3.0));
+              this.thirdPersonCam.camera.updateProjectionMatrix();
+            }
+          } else if (this.theVault.isFinalLogPlaying()) {
+            const flCfg = BALANCE.vaultPartB.finalLog;
+            const targetCamPos = pPos
+              .clone()
+              .add(new THREE.Vector3(flCfg.camPullbackRight, flCfg.camPullbackUp, flCfg.camPullbackBack));
+            this.thirdPersonCam.camera.position.lerp(targetCamPos, Math.min(1, dt * 1.6));
+            this.thirdPersonCam.camera.lookAt(pPos.x, pPos.y + 1.4, pPos.z - 2.0);
+          }
+
+          this.renderer.info.reset();
+          if (this.composer && this.qualityConfig.useComposer && !this.isSoftwareGl) {
+            this.composer.render();
+          } else {
+            this.renderer.render(this.scene, this.thirdPersonCam.camera);
+          }
+          this.lastDrawCalls = this.renderer.info.render.calls;
+
+          this.telemetryElapsed += delta;
+          if (this.telemetryElapsed >= 0.08) {
+            this.telemetryElapsed = 0;
+            this.emitTelemetry();
+          }
+        } else if (this.gameMode === 'training_yard') {
+          this.disturbances.update(dt);
+          this.abilityManager.update(dt, this.abilityContext);
+          const animState = {
+            ...this.abilityManager.getAnimationState(),
+            meleeAnimTimer: this.combat.getMeleeAnimTimer(),
+            meleeCombo: this.combat.getMeleeCombo(),
+            isGuarding: this.combat.isGuarding(),
+            damageFlash: this.combat.getDamageFlash(),
+            lookPitch: (this.thirdPersonCam.pitch - 0.24) * 0.55,
+            lookYawOffset: undefined,
+            forcedExpression: null,
+          };
+          this.playerController.update(
+            dt,
+            this.thirdPersonCam.yaw,
+            animState,
+            this.thirdPersonCam.pitch,
+          );
+          const pPos = this.playerController.position;
+          this.heroPowers.update(dt);
+          this.trainingYard.update(
+            worldDt,
+            pPos,
+            this.playerController.health > 0,
+            (origin, dmg, attackerId) => {
+              const dummy = this.trainingYard.dummies.find((d) => d.id === attackerId);
+              if (pPos.distanceTo(origin) <= 11.5) {
+                this.combat.damagePlayer(dmg, this.playerController, undefined, dummy);
+              }
+            },
+          );
+          if (this.trainingYardDiscards.length > 0) {
+            const moveSt = this.playerController.getMovementState();
+            const tyNoise = moveSt === 'Sprinting' ? 42 : moveSt === 'Walking' ? 16 : 0;
+            for (const d of this.trainingYardDiscards) {
+              d.update(
+                worldDt,
+                pPos,
+                tyNoise,
+                this.startingKit.heatSightActive,
+                false,
+                true,
+                () => {},
+                (dmg) => {
+                  this.combat.damagePlayer(dmg, this.playerController);
+                },
+              );
+            }
+          }
+          this.combat.update(dt, this.playerController, () => {
+            this.playerController.revive();
+          });
+          this.atmosphere.setIndoorMissionOverride(false, 0);
+          this.atmosphere.update(dt, pPos);
+          this.particles.update(dt);
+          const camShake = this.combat.consumeCameraShake();
+          if (camShake > 0) this.thirdPersonCam.addShake(camShake);
+          const state = this.playerController.getMovementState();
+          this.thirdPersonCam.update(
+            dt,
+            pPos,
+            state === 'Sprinting' || state === 'Fast Flight',
+            this.playerController.isFlying(),
+            undefined,
+            true,
+            undefined,
+            undefined,
+            this.fillCameraContext(false),
+          );
+          this.renderer.info.reset();
+          if (this.composer && this.qualityConfig.useComposer && !this.isSoftwareGl) {
+            this.composer.render();
+          } else {
+            this.renderer.render(this.scene, this.thirdPersonCam.camera);
+          }
+          this.lastDrawCalls = this.renderer.info.render.calls;
+          this.telemetryElapsed += delta;
+          if (this.telemetryElapsed >= 0.08) {
+            this.telemetryElapsed = 0;
+            this.emitTelemetry();
+          }
         } else {
           // FREE ROAM (Meridian City)
           if (this.openWorldUnlockBannerTimer > 0) {
@@ -7453,6 +11724,37 @@ export class PhonixEngine {
             this.openWorldCommsTimer -= dt;
             if (this.openWorldCommsTimer <= 0) {
               this.openWorldComms = null;
+            }
+          }
+          if (this.rooftopEndingActive) {
+            const rt = BALANCE.vaultPartC.rooftop;
+            this.rooftopEndingTimer += dt;
+            this.rooftopThunderTimer -= dt;
+            if (this.rooftopThunderTimer <= 0) {
+              this.rooftopThunderTimer = rt.thunderIntervalSec;
+              this.sound.playThunder();
+            }
+            if (this.rooftopMarkObj) {
+              const tWind = this.rooftopEndingTimer;
+              this.rooftopMarkObj.capePivot.rotation.x =
+                0.32 + Math.sin(tWind * 7.4) * 0.14 + Math.cos(tWind * 13.1) * 0.06;
+              this.rooftopMarkObj.capePivot.rotation.z = Math.sin(tWind * 4.2) * 0.09;
+            }
+            if (this.rooftopEndingStage === 'mark' && this.rooftopEndingTimer >= rt.summaryDelaySec) {
+              this.rooftopEndingStage = 'summary';
+              this.emitTelemetry();
+            } else if (
+              this.rooftopEndingStage === 'summary' &&
+              this.rooftopEndingTimer >= rt.summaryDelaySec + 4.4
+            ) {
+              this.rooftopEndingStage = 'm8_title';
+              this.emitTelemetry();
+            } else if (
+              this.rooftopEndingStage === 'm8_title' &&
+              this.rooftopEndingTimer >= rt.summaryDelaySec + 4.4 + rt.mission8CardDurationSec
+            ) {
+              this.rooftopEndingStage = 'tbc';
+              this.emitTelemetry();
             }
           }
 
@@ -7556,6 +11858,13 @@ export class PhonixEngine {
           this.stormDrains.update(dt, pPos);
           this.lowellDistrict.update(dt, pPos);
           this.lowellDistrict.setNightGlow(phaseWeights.nightGlow);
+          this.meridianSkyway.update(
+            dt,
+            pPos,
+            phaseWeights.nightGlow,
+            this.skywayTrafficCallbacks,
+          );
+          this.updateSkywayDebug(dt);
           if (this.stormDrains.isInsideTunnel(pPos)) {
             if (this.playerController.isFlying()) {
               this.abilityManager.flight.deactivate(this.abilityContext);
@@ -7606,17 +11915,73 @@ export class PhonixEngine {
             return;
           }
 
+          const act2Unlocked = Boolean(owSave?.openWorldUnlocked || owSave?.hideoutVisited);
+          const vaultUnlocked = (owSave?.vaultFragments?.length ?? 0) >= 4;
           const act2Tick = this.act2Landmarks.update(
             dt,
             pPos,
             elapsedAtmos,
             true,
-            Boolean(owSave?.hideoutVisited),
+            act2Unlocked,
             owSave?.act2Completed ?? [],
+            vaultUnlocked,
           );
           this.activeAct2MarkerLabel = act2Tick.nearbyLabel;
-          if (act2Tick.triggeredMission) {
+          this.campusAnnex.setGateUnlocked(this.devSealedDoorsUnlocked || Boolean(owSave?.confessionShown));
+          this.campusAnnex.setRoofElevatorUnlocked(this.devSealedDoorsUnlocked || Boolean(owSave?.rooftopElevatorUnlocked));
+          this.campusAnnex.setArenaDoorUnlocked(this.devSealedDoorsUnlocked);
+          this.campusAnnex.update(dt);
+          const annexTrig = this.campusAnnex.getNearestTrigger(pPos);
+          this.activeAnnexTriggerPrompt = annexTrig ? annexTrig.prompt : null;
+
+          if (act2Tick.triggeredVault) {
+            const vSave = loadStorySave();
+            if (vSave?.confessionShown || this.devSealedDoorsUnlocked) {
+              this.enterServiceAnnex();
+            } else {
+              this.showTutorialToast('Visit Dr. Hale at THE NEST after collecting all 4 fragments first.', 4.2);
+            }
+          } else if (act2Tick.triggeredMission) {
             this.launchAct2Mission(act2Tick.triggeredMission.id);
+          }
+
+          this.markSightings.update(
+            dt,
+            elapsedAtmos,
+            Boolean(owSave?.openWorldUnlocked),
+            pPos,
+          );
+
+          const canonDistrict = getCanonDistrictAtPosition(pPos.x, pPos.z);
+          if (canonDistrict) {
+            if (this.activeDistrictId !== canonDistrict.id) {
+              this.activeDistrictId = canonDistrict.id;
+              this.districtBannerState = {
+                name: canonDistrict.name,
+                heroName: canonDistrict.heroName,
+                colorHex: canonDistrict.colorHex,
+              };
+              this.districtBannerTimer = 4.2;
+            }
+          } else {
+            const worldDistrict = getWorldDistrictAt(pPos.x, pPos.z);
+            if (this.activeDistrictId !== worldDistrict.id) {
+              this.activeDistrictId = worldDistrict.id;
+              this.districtBannerState = {
+                name: worldDistrict.name.toUpperCase(),
+                heroName:
+                  worldDistrict.status === 'reserved'
+                    ? 'Future Expansion Zone'
+                    : worldDistrict.zone.replace('_', ' ').toUpperCase(),
+                colorHex:
+                  worldDistrict.bossColorHex ??
+                  (worldDistrict.status === 'reserved' ? '#f59e0b' : '#38bdf8'),
+              };
+              this.districtBannerTimer = 3.4;
+            }
+          }
+          if (this.districtBannerTimer > 0) {
+            this.districtBannerTimer = Math.max(0, this.districtBannerTimer - dt);
           }
 
           const actUpdate = this.openWorldActivities.update(
@@ -7638,12 +12003,12 @@ export class PhonixEngine {
           );
           if (actInteract.collectedFileTitle) {
             this.interactiveWorld.showBanner(
-              `Recovered File · ${actInteract.collectedFileTitle} (+40 Embers)`,
+              `Recovered File · ${actInteract.collectedFileTitle} (+40 Kindling)`,
               4.2,
             );
           } else if (actInteract.eventRewardEmbers > 0) {
             this.interactiveWorld.showBanner(
-              `Street Event Cleared · +${actInteract.eventRewardEmbers} Embers`,
+              `Street Event Cleared · +${actInteract.eventRewardEmbers} Kindling`,
               4.2,
             );
           }
@@ -7720,7 +12085,7 @@ export class PhonixEngine {
           }
 
           this.traffic.update(
-            dt,
+            worldDt,
             pPos,
             this.pedPosScratch,
             this.enemyPosScratch,
@@ -7911,12 +12276,33 @@ export class PhonixEngine {
           });
 
           this.encounters.update(
-            dt,
+            worldDt,
             pPos,
             this.playerController.health > 0,
             this.thirdPersonCam.camera,
             this.emergencySystem.getTelemetry().wantedLevel > 0,
           );
+          let hasNearbyHostiles = false;
+          for (let i = 0; i < enemies.length; i++) {
+            if (enemies[i].isAlive() && enemies[i].position.distanceToSquared(pPos) <= 45 * 45) {
+              hasNearbyHostiles = true;
+              break;
+            }
+          }
+          this.emberRebirth.notifyEncounterCombatState(hasNearbyHostiles, dt);
+          if (this.emberRebirth.ashedDrop.active) {
+            const ad = this.emberRebirth.ashedDrop;
+            const dx = pPos.x - ad.x;
+            const dz = pPos.z - ad.z;
+            if (dx * dx + dz * dz <= 9.0) {
+              const reclaimed = ad.amount;
+              addEmbersToSave(reclaimed);
+              this.emberRebirth.clearAshedDrop();
+              setAshedKindlingDropInSave(null);
+              this.showTutorialToast(`RECLAIMED ${reclaimed} Kindling from fall site!`, 3.6);
+              this.sound.playUiClick();
+            }
+          }
           const nowDefeated = this.encounters.getDefeatedCount();
           if (nowDefeated > this.lastDefeatedCount) {
             this.homeSystem.addCredits(
@@ -7925,7 +12311,7 @@ export class PhonixEngine {
             );
             this.lastDefeatedCount = nowDefeated;
           }
-          this.combat.update(dt, this.playerController, () => this.resetPlayer());
+          this.combat.update(dt, this.playerController, () => this.handleMissionHealthDepleted());
           if (this.emberLinkedEnemies.size > 0) {
             const alive = this.encounters.getAliveEnemies();
             for (const [eid, link] of Array.from(this.emberLinkedEnemies.entries())) {
@@ -8101,7 +12487,14 @@ export class PhonixEngine {
             this.isCustomizeOpen
               ? { enabled: true, distance: this.customizeZoomDistance }
               : undefined,
-            undefined,
+            this.daybreakCamTimer > 0
+              ? {
+                  enabled: true,
+                  position: this.daybreakCamPos,
+                  lookAt: this.daybreakCamLook,
+                  fov: BALANCE.sungaze.daybreak.cameraFov,
+                }
+              : undefined,
             camCtx,
           );
 
@@ -8124,6 +12517,7 @@ export class PhonixEngine {
             this.heroPromoBillboards.submitNightGlowAnchors(this.nightGlowPool);
             this.halcyonTower.submitNightGlow(this.nightGlowPool);
             this.stormDrains.submitNightGlow(this.nightGlowPool);
+            this.meridianSkyway.submitNightGlowAnchors(this.nightGlowPool);
             this.act2Landmarks.submitNightGlowAnchors(this.nightGlowPool);
             this.openWorldActivities.submitNightGlowAnchors(this.nightGlowPool);
             this.interactiveWorld.submitNightGlowAnchors(this.nightGlowPool);
@@ -8216,8 +12610,12 @@ export class PhonixEngine {
 
     this.thirdPersonCam.disposeDebugHelpers();
     this.abilityManager.dispose();
+    this.emberRebirth.dispose();
     this.heroPowers.dispose();
     this.combat.dispose();
+    this.startingKit.dispose();
+    this.sungaze.dispose();
+    this.trainingYard.dispose();
     this.emergencySystem.dispose();
     this.encounters.dispose();
     this.airportSystem.dispose();
@@ -8241,9 +12639,21 @@ export class PhonixEngine {
     this.halcyonTower.dispose();
     this.stormDrains.dispose();
     this.lowellDistrict.dispose();
+    this.meridianSkyway.dispose();
+    this.campusAnnex.dispose();
+    this.disposeServiceAnnex();
+    this.disposeArenaTunnel();
+    this.collisionDebug.dispose();
+    this.worldPlanOverlay.dispose();
+    this.worldSilhouettes.dispose();
     this.heroPromoBillboards.dispose();
     this.act2Landmarks.dispose();
-    this.halesHideout.dispose();
+    this.markSightings.dispose();
+    this.disposeHalesHideout();
+    this.disposeTheVault();
+    this.disposeRooftopMark();
+    for (const d of this.trainingYardDiscards) d.dispose();
+    this.trainingYardDiscards.length = 0;
     this.openWorldActivities.dispose();
     this.interactiveWorld.dispose();
     this.roadNetwork.dispose();

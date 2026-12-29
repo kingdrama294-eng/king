@@ -651,11 +651,11 @@ export class Mission2PartBController {
     desk.position.set(0, 0.45, -1.6);
     this.vossOfficeGroup.add(desk);
 
-    // Voss standing facing the glowing screens (her back to the camera)
+    // Voss standing facing the glowing screens (his back to the camera)
     const vossRig = new HumanoidRig(
       this.emilyPool,
       {
-        gender: 'female',
+        gender: 'male',
         armorStyle: 'civilian',
         skinColor: 0xe6c8b6,
         shirtColor: 0x090b10,
@@ -1721,7 +1721,7 @@ export class Mission2PartBController {
     } else if (this.phase === 'emily2_billboard') {
       objective = {
         title: 'Break Out of the Billboard',
-        detail: 'Punch or attack the front LED screen (LMB or Q)!',
+        detail: 'Attack the front LED screen (LMB or hold LMB Blaze Fist)!',
       };
     } else if (this.phase === 'emily3_bay') {
       objective = {

@@ -6,6 +6,8 @@ import { PlayerController } from '../player/PlayerController';
 import { DialogueLineState, MissionObjectiveState, MissionTelemetry } from '../types';
 import { ParticleEffects } from '../vfx/ParticleEffects';
 import { BlinkScarSystem } from './BlinkScarSystem';
+import { getForeshadowLevel } from './BossOrderSystem';
+import { getMission4Foreshadow } from './BossReactionsContent';
 import {
   MISSION4_PARTA_EMILY_TAUNTS,
   MISSION4_PARTA_ENDING_LINES,
@@ -104,6 +106,20 @@ export class Mission4PartAController {
   private stunBolts: StunBoltProjectile[] = [];
   private currentCheckpoint: StoryCheckpointId = 'mission4_part_a_intro';
 
+  // GENESIS & D-00 foreshadowing
+  private foreshadowOverrideLevel: 1 | 2 | 3 | 4 | null = null;
+  private vaultTerminalMesh: THREE.Group | null = null;
+  private vaultTerminalRead = false;
+  private cryoCarPanel: THREE.Mesh | null = null;
+  private cryoCarPrompt: string | null = null;
+  private cryoHaleSpoken = false;
+  private haleQuietFollowupTimer = 0;
+  private foreshadowText: string | null = null;
+  private foreshadowTextTimer = 0;
+  private nearVaultTerminal = false;
+  private extraGeos: THREE.BufferGeometry[] = [];
+  private extraMats: THREE.Material[] = [];
+
   constructor(
     scene: THREE.Scene,
     sound: SoundEffects,
@@ -117,11 +133,12 @@ export class Mission4PartAController {
     this.callbacks = callbacks;
 
     this.layout = buildMaglevVaultTrainScene();
+    this.buildForeshadowTrainProps();
     this.root.add(this.layout.root);
 
     this.blinkScars = new BlinkScarSystem(sound, {
       onFirstScarTutorial: () => {
-        this.showAlert('BLINK SCAR incoming — Shift to dodge or strike right as she arrives!', 3.6);
+        this.showAlert('BLINK SCAR incoming — Flame Dash (Shift) to dodge or Left Click right as she arrives!', 3.6);
       },
       onEmilyEmerge: () => {
         this.layout.emilyRightLeg.rotation.x = -0.9;
@@ -156,6 +173,97 @@ export class Mission4PartAController {
     this.root.add(this.blinkScars.root);
 
     scene.add(this.root);
+  }
+
+  private buildForeshadowTrainProps(): void {
+    // 1. Open vault terminal mounted atop Car #04 (index 3)
+    const car4 = this.layout.cars[3];
+    if (car4) {
+      const tg = new THREE.Group();
+      const baseGeo = new THREE.BoxGeometry(1.1, 1.0, 0.7);
+      const baseMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.7, roughness: 0.35 });
+      const scrGeo = new THREE.PlaneGeometry(0.9, 0.56);
+      const scrMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide });
+      const base = new THREE.Mesh(baseGeo, baseMat);
+      base.position.y = 0.5;
+      const scr = new THREE.Mesh(scrGeo, scrMat);
+      scr.position.set(0, 1.05, 0.16);
+      scr.rotation.x = -0.35;
+      tg.add(base, scr);
+      tg.position.set(1.25, VAULT_CAR_ROOF_OFFSET_Y, car4.localOffsetZ);
+      this.layout.trainGroup.add(tg);
+      this.vaultTerminalMesh = tg;
+      this.extraGeos.push(baseGeo, scrGeo);
+      this.extraMats.push(baseMat, scrMat);
+    }
+
+    // 2. Sealed D-00 cryo transport frosted panel & inner scratch marks on Car #02 (index 1)
+    const car2 = this.layout.cars[1];
+    if (car2) {
+      const frostGeo = new THREE.PlaneGeometry(2.6, 1.45);
+      const frostMat = new THREE.MeshBasicMaterial({
+        color: 0xbae6fd,
+        transparent: true,
+        opacity: 0.65,
+        side: THREE.DoubleSide,
+      });
+      const panel = new THREE.Mesh(frostGeo, frostMat);
+      panel.position.set(VAULT_CAR_WIDTH * 0.5 + 0.06, VAULT_CAR_ROOF_OFFSET_Y - 1.15, car2.localOffsetZ);
+      panel.rotation.y = Math.PI * 0.5;
+      const scGeo = new THREE.BoxGeometry(0.04, 0.9, 0.03);
+      const scMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
+      for (let i = 0; i < 3; i++) {
+        const s = new THREE.Mesh(scGeo, scMat);
+        s.position.set(-0.35 + i * 0.35, 0, 0.04);
+        s.rotation.z = 0.18;
+        panel.add(s);
+      }
+      this.layout.trainGroup.add(panel);
+      this.cryoCarPanel = panel;
+      this.extraGeos.push(frostGeo, scGeo);
+      this.extraMats.push(frostMat, scMat);
+    }
+  }
+
+  public setForeshadowOverrideLevel(level: 1 | 2 | 3 | 4 | null): void {
+    this.foreshadowOverrideLevel = level;
+  }
+
+  private getEffectiveForeshadowLevel(): 1 | 2 | 3 | 4 {
+    return this.foreshadowOverrideLevel ?? getForeshadowLevel();
+  }
+
+  public triggerForeshadowScene(overrideLevel?: 1 | 2 | 3 | 4): void {
+    const lvl = overrideLevel ?? this.getEffectiveForeshadowLevel();
+    const cfg = getMission4Foreshadow(lvl);
+    this.vaultTerminalRead = true;
+    if (cfg.genesisLine) {
+      this.commsLine = {
+        id: 'm4-foreshadow-terminal',
+        speaker: 'PHONIX',
+        speakerLabel: 'VAULT TERMINAL (LOG)',
+        colorHex: '#fbbf24',
+        text: '"Adaptive potential of Subject 07 exceeds every projection. I am... pleased."',
+        mode: 'comms',
+      };
+      this.commsTimer = Math.max(3.6, cfg.haleQuietSec + 1.4);
+      this.haleQuietFollowupTimer = cfg.haleQuietSec > 0 ? cfg.haleQuietSec : 2.2;
+      this.foreshadowText = 'GENESIS LOG · Adaptive potential exceeds every projection.';
+      this.foreshadowTextTimer = 5.2;
+    } else {
+      this.foreshadowText = 'Vault terminal left unlocked. Data partially corrupted.';
+      this.foreshadowTextTimer = 3.6;
+    }
+    this.sound.playKeycardPickup();
+  }
+
+  public tryInteract(player: PlayerController): boolean {
+    if (this.phase !== 'train_combat') return false;
+    if (this.nearVaultTerminal) {
+      this.triggerForeshadowScene();
+      return true;
+    }
+    return false;
   }
 
   public setDialogueAudioAdapter(adapter: DialogueAudioAdapter | null): void {
@@ -637,6 +745,24 @@ export class Mission4PartAController {
     if (this.perfectCounterBannerTimer > 0) {
       this.perfectCounterBannerTimer -= rawDt;
     }
+    if (this.haleQuietFollowupTimer > 0) {
+      this.haleQuietFollowupTimer = Math.max(0, this.haleQuietFollowupTimer - rawDt);
+      if (this.haleQuietFollowupTimer === 0) {
+        this.commsLine = {
+          id: 'm4-foreshadow-hale-quiet',
+          speaker: 'HALE',
+          speakerLabel: 'HALE (COMMS)',
+          colorHex: '#4ade80',
+          text: 'Keep moving.',
+          mode: 'comms',
+        };
+        this.commsTimer = 2.6;
+      }
+    }
+    if (this.foreshadowTextTimer > 0) {
+      this.foreshadowTextTimer = Math.max(0, this.foreshadowTextTimer - rawDt);
+      if (this.foreshadowTextTimer === 0) this.foreshadowText = null;
+    }
 
     // Carry world train forward along -Z (except when stopped in Vault Station)
     let trainDeltaZ = 0;
@@ -819,6 +945,42 @@ export class Mission4PartAController {
           this.currentCheckpoint = 'mission4_part_a_car6';
           this.callbacks.onCheckpointReached('mission4_part_a_car6');
           this.showAlert('CHECKPOINT SAVED · Front Vault Cars', 2.0);
+        }
+      }
+
+      // Vault terminal & sealed D-00 cryo car proximity checks
+      this.nearVaultTerminal = false;
+      this.cryoCarPrompt = null;
+      const car4 = this.layout.cars[3];
+      if (car4 && !this.vaultTerminalRead) {
+        const termZ = this.trainZ + car4.localOffsetZ;
+        const distT = Math.hypot(player.position.x - (MAGLEV_ORIGIN_X + 1.25), player.position.z - termZ);
+        if (distT < 6.5) {
+          this.nearVaultTerminal = true;
+        }
+      }
+      const car2 = this.layout.cars[1];
+      if (car2) {
+        const cryoZ = this.trainZ + car2.localOffsetZ;
+        const distC = Math.hypot(player.position.x - MAGLEV_ORIGIN_X, player.position.z - cryoZ);
+        if (distC < 15.5) {
+          const cfg4 = getMission4Foreshadow(this.getEffectiveForeshadowLevel());
+          if (this.cryoCarPanel && this.cryoCarPanel.material instanceof THREE.MeshBasicMaterial) {
+            this.cryoCarPanel.material.opacity = cfg4.d00FrostStrong ? 0.92 : 0.65;
+          }
+          this.cryoCarPrompt = 'SEALED CRYO CAR · D-00 (Inner scratch marks on frosted glass)';
+          if (!this.cryoHaleSpoken) {
+            this.cryoHaleSpoken = true;
+            this.commsLine = {
+              id: 'm4-foreshadow-d00',
+              speaker: 'HALE',
+              speakerLabel: 'HALE (COMMS)',
+              colorHex: '#4ade80',
+              text: "That car isn't on the manifest.",
+              mode: 'comms',
+            };
+            this.commsTimer = 3.6;
+          }
         }
       }
 
@@ -1101,7 +1263,9 @@ export class Mission4PartAController {
       interactionPrompt:
         this.phase === 'train_combat' && this.blinkScars.canCounterNow()
           ? 'PUNCH NOW — PERFECT COUNTER!'
-          : null,
+          : this.phase === 'train_combat' && this.nearVaultTerminal
+            ? 'Press E · Read Vault Terminal'
+            : null,
       holdInteractProgress: null,
       guardsNeutralized: this.layout.guards.filter((g) => g.knockedOut).length,
       totalGuards: this.layout.guards.length,
@@ -1143,6 +1307,9 @@ export class Mission4PartAController {
       blinkScarTutorial: this.blinkScars.isTutorialPaused(),
       perfectCounterBanner: this.perfectCounterBannerTimer > 0,
       fallBehindMeters: this.fallBehindMeters,
+      foreshadowLevel: this.getEffectiveForeshadowLevel(),
+      foreshadowText: this.foreshadowText,
+      cryoCarPrompt: this.cryoCarPrompt,
     };
   }
 
@@ -1150,6 +1317,8 @@ export class Mission4PartAController {
     this.clearBolts();
     this.blinkScars.dispose();
     this.layout.dispose();
+    this.extraGeos.forEach((g) => g.dispose());
+    this.extraMats.forEach((m) => m.dispose());
     this.root.parent?.remove(this.root);
   }
 }

@@ -3,14 +3,20 @@ import { SoundEffects } from '../audio/SoundEffects';
 import { CutsceneCameraOverride } from '../camera/ThirdPersonCamera';
 import { CollisionWorld } from '../physics/CollisionWorld';
 import { PlayerController } from '../player/PlayerController';
+import { moveUnlocks } from '../combat/CombatEvents';
 import {
+  DialogueChoiceState,
   DialogueLineState,
+  DialogueTone,
   MissionObjectiveState,
   MissionTelemetry,
+  TutorialPromptState,
 } from '../types';
 import { ParticleEffects } from '../vfx/ParticleEffects';
 import { NightGlowPool } from '../world/NightGlowPool';
 import {
+  MISSION1_BRIAN_CHOICE,
+  MISSION1_BRIAN_REPLIES,
   MISSION1_PARTB_BRIAN_LINE_1,
   MISSION1_PARTB_BRIAN_LINE_2,
   MISSION1_PARTB_DRAKE_COMMS,
@@ -23,6 +29,11 @@ import {
   DialogueScriptLine,
   toDialogueLineState,
 } from './DialogueTypes';
+import {
+  incrementToneCountInSave,
+  loadStorySaveCached,
+  markTutorialSeenInSave,
+} from './StorySave';
 import {
   ATRIUM_BOUNDS,
   ATRIUM_CENTER_Z,
@@ -110,6 +121,14 @@ export class Mission1PartBController {
   private activeComms: DialogueScriptLine | null = null;
   private commsTimer = 0;
   private activeCutsceneLine: DialogueScriptLine | null = null;
+  private activeDialogueChoice: DialogueChoiceState | null = null;
+  private brianChoiceShown = false;
+  private brianReplyQueue: DialogueScriptLine[] = [];
+  private flightTricksQueued = false;
+  private daybreakUnlockedPrompted = false;
+  private activeTutorialPrompt: TutorialPromptState | null = null;
+  private tutorialPromptTimer = 0;
+  private pendingTutorials: TutorialPromptState[] = [];
   private audioAdapter?: DialogueAudioAdapter;
   private disposed = false;
 
@@ -239,9 +258,90 @@ export class Mission1PartBController {
     return true;
   }
 
+  public isDialogueChoiceActive(): boolean {
+    return this.activeDialogueChoice !== null;
+  }
+
+  public selectDialogueTone(tone: DialogueTone): boolean {
+    if (!this.activeDialogueChoice) return false;
+    if (this.activeDialogueChoice.id === MISSION1_BRIAN_CHOICE.id) {
+      this.activeDialogueChoice = null;
+      incrementToneCountInSave(tone);
+      this.sound.playUiClick();
+      const replies = [...MISSION1_BRIAN_REPLIES[tone]];
+      this.brianReplyQueue = replies;
+      const first = this.brianReplyQueue.shift();
+      if (first) {
+        this.setCutsceneLine(first);
+      } else {
+        this.brianSubPhase = 'steal_keycard';
+        this.phaseTimer = 0;
+        this.keycardStolenFlash = false;
+        this.activeCutsceneLine = null;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  private queueFlightTricksTutorials(): void {
+    if (this.flightTricksQueued) return;
+    this.flightTricksQueued = true;
+    moveUnlocks.setEnabled('wing_roll', true);
+    moveUnlocks.setEnabled('hover_brake', true);
+    moveUnlocks.setEnabled('ledge_grab', true);
+    moveUnlocks.setEnabled('dive', true);
+
+    const save = loadStorySaveCached();
+    if (save && save.showTutorialPrompts === false) return;
+    const tricks: TutorialPromptState[] = [
+      {
+        id: 'm1b_flight_wing_roll',
+        title: 'Wing Roll (Optional)',
+        keyHint: 'A / D + Shift',
+        detail: 'Tap left or right while boosting to dodge falling shards.',
+      },
+      {
+        id: 'm1b_flight_hover_brake',
+        title: 'Hover-Brake (Optional)',
+        keyHint: 'Release WASD',
+        detail: 'Release movement keys to brake smoothly in mid-air.',
+      },
+      {
+        id: 'm1b_flight_ledge_grab',
+        title: 'Ledge Grab (Optional)',
+        keyHint: 'Space near ledge',
+        detail: 'Approach any walkway ledge to mantle cleanly onto it.',
+      },
+      {
+        id: 'm1b_flight_dive',
+        title: 'Dive Charge (Optional)',
+        keyHint: 'Hold C in flight',
+        detail: 'Descend fast to charge your next impact attack.',
+      },
+    ];
+    for (const t of tricks) {
+      if (!save?.seenTutorials?.includes(t.id)) {
+        this.pendingTutorials.push(t);
+      }
+    }
+  }
+
   public advanceDialogue(): boolean {
+    if (this.activeDialogueChoice) return true;
+
     if (this.phase === 'brian_freeze') {
       if (this.brianSubPhase === 'orbit_line1') {
+        if (!this.brianChoiceShown) {
+          this.brianChoiceShown = true;
+          this.activeDialogueChoice = MISSION1_BRIAN_CHOICE;
+          return true;
+        }
+        if (this.brianReplyQueue.length > 0) {
+          const next = this.brianReplyQueue.shift()!;
+          this.setCutsceneLine(next);
+          return true;
+        }
         this.brianSubPhase = 'steal_keycard';
         this.phaseTimer = 0;
         this.keycardStolenFlash = false;
@@ -390,6 +490,36 @@ export class Mission1PartBController {
       this.slowMoActive = true;
       worldTimeScale = 0.3;
       playerTimeScale = 0.94;
+
+      if (this.phaseTimer > 3.2 && !this.flightTricksQueued) {
+        this.queueFlightTricksTutorials();
+      }
+      if (!this.daybreakUnlockedPrompted && this.phaseTimer > 3.8 && pPos.y >= 16) {
+        this.daybreakUnlockedPrompted = true;
+        moveUnlocks.setEnabled('sungaze_daybreak', true);
+        const save = loadStorySaveCached();
+        if (!save || save.showTutorialPrompts !== false) {
+          this.pendingTutorials.push({
+            id: 'm1b_sungaze_daybreak_optional',
+            title: 'Daybreak (Optional)',
+            keyHint: 'Hold Z (3s)',
+            detail: 'DAYBREAK: Hold Z while flying for 3 seconds.',
+          });
+        }
+      }
+      if (!this.activeComms && !this.activeDialogueChoice) {
+        if (this.activeTutorialPrompt) {
+          this.tutorialPromptTimer -= dt;
+          if (this.tutorialPromptTimer <= 0) {
+            this.activeTutorialPrompt = null;
+          }
+        } else if (this.pendingTutorials.length > 0) {
+          const nextPrompt = this.pendingTutorials.shift()!;
+          this.activeTutorialPrompt = nextPrompt;
+          this.tutorialPromptTimer = 4.5;
+          markTutorialSeenInSave(nextPrompt.id);
+        }
+      }
 
       // Check landing on EXIT - SKYBRIDGE
       const sb = this.layout.skybridgeLandingBox;
@@ -796,6 +926,9 @@ export class Mission1PartBController {
       totalGuards: this.totalGuards,
       doorsBreached: this.doorsBreached,
       elapsedSeconds: Number(this.gameplayElapsedSec.toFixed(1)),
+      activeDialogueChoice: this.activeDialogueChoice,
+      activeTutorialPrompt:
+        !activeDialogue && !this.activeDialogueChoice ? this.activeTutorialPrompt : null,
     };
   }
 

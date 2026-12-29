@@ -652,6 +652,34 @@ export class PedestrianManager {
     return this.agents.length;
   }
 
+  public isPedestrianBlockingLine(
+    start: THREE.Vector3,
+    end: THREE.Vector3,
+    safetyRadius: number,
+  ): boolean {
+    const abx = end.x - start.x;
+    const aby = end.y - start.y;
+    const abz = end.z - start.z;
+    const lenSq = abx * abx + aby * aby + abz * abz;
+    if (lenSq < 1e-4) return false;
+    const maxDistSq = (safetyRadius + 0.5) * (safetyRadius + 0.5);
+    for (let i = 0; i < this.agents.length; i++) {
+      const ped = this.agents[i];
+      if (ped.insideBuilding) continue;
+      const p = ped.position;
+      const cy = p.y + 1.0;
+      const t = Math.max(
+        0,
+        Math.min(1, ((p.x - start.x) * abx + (cy - start.y) * aby + (p.z - start.z) * abz) / lenSq),
+      );
+      const dx = p.x - (start.x + abx * t);
+      const dy = cy - (start.y + aby * t);
+      const dz = p.z - (start.z + abz * t);
+      if (dx * dx + dy * dy + dz * dz <= maxDistSq) return true;
+    }
+    return false;
+  }
+
   public getInjuredPositions(
     out: { id: string; position: THREE.Vector3 }[],
   ): void {

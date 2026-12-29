@@ -42,6 +42,9 @@ export interface RoadNodeDef {
   hasCrosswalks?: boolean;
   /** Downtown nodes where CityEnvironment already renders the block pads & crosswalks */
   downtownCore?: boolean;
+  /** Marks a terminus node leading to a reserved future-expansion district with a physical barrier */
+  futureExpansion?: boolean;
+  expansionLabel?: string;
 }
 
 export type RoadStructureKind = 'ground' | 'bridge' | 'tunnel' | 'overpass';
@@ -73,6 +76,8 @@ export interface RoadEdgeDef {
   endWidthOverride?: number;
   /** Optional custom elevation sampler or per-control-point Y interpolation */
   useTerrainElevation?: boolean;
+  /** Marks an elevated or ramp edge synchronized with the repaired Meridian Skyway route */
+  skywayLink?: boolean;
 }
 
 export interface SampledSplinePoint {
@@ -726,6 +731,9 @@ export const PHONIX_ROAD_NODES: RoadNodeDef[] = [
 
   // 3. Central Metropolis Outer Boulevard (±216m)
   { id: 'out-n', name: 'Outer North Signal', x: 0, y: 0, z: -216, kind: 'signalized', signalPhaseOffset: 11.0, hasCrosswalks: true },
+  // KILLA Tower Service Annex driveway & truck turnaround bay (KILLA Campus)
+  { id: 'killa-srv-jct', name: 'KILLA Service Gate Jct', x: 0, y: 0, z: -165, kind: 'intersection', hasCrosswalks: false },
+  { id: 'killa-srv-bay', name: 'Service Annex Truck Bay', x: -16, y: 0, z: -165, kind: 'cul_de_sac', culDeSacRadius: 6.2 },
   { id: 'out-s', name: 'Outer South Signal', x: 0, y: 0, z: 216, kind: 'signalized', signalPhaseOffset: 11.0, hasCrosswalks: true },
   { id: 'out-w', name: 'Outer West Signal', x: -216, y: 0, z: 0, kind: 'signalized', signalPhaseOffset: 2.0, hasCrosswalks: true },
   { id: 'out-e', name: 'Outer East Signal', x: 216, y: 0, z: 0, kind: 'signalized', signalPhaseOffset: 2.0, hasCrosswalks: true },
@@ -915,6 +923,28 @@ export const PHONIX_ROAD_NODES: RoadNodeDef[] = [
   { id: 'ring-sw', name: 'Southwest Ocean Overlook', x: -1960, y: 0.5, z: 1820, kind: 'intersection' },
   { id: 'ring-s', name: 'South Country Causeway', x: 0, y: 1.5, z: 1820, kind: 'intersection' },
   { id: 'ring-se', name: 'Southeast Canyon Beltway', x: 1960, y: 1.5, z: 1820, kind: 'intersection' },
+
+  // 16. Unified Meridian Skyway Ground-Level Interchanges, Toll Plaza & Bridge Approaches
+  { id: 'sky-east-merge', name: 'Eastgate Skyway Merge', x: 296, y: 0.05, z: 118, kind: 'signalized', signalPhaseOffset: 2.0, hasCrosswalks: true },
+  { id: 'sky-east-top', name: 'Eastgate On-Ramp Crest', x: 248, y: 23.5, z: 168, kind: 'waypoint' },
+  { id: 'sky-south-mid', name: 'South Express Deck Link', x: 38, y: 29.0, z: 328, kind: 'waypoint' },
+  { id: 'sky-west-tunnel-e', name: 'Tower Tunnel East Portal', x: -156, y: 29.0, z: 382, kind: 'tunnel_portal' },
+  { id: 'sky-west-tunnel-w', name: 'Tower Tunnel West Portal', x: -258, y: 29.0, z: 424, kind: 'tunnel_portal' },
+  { id: 'sky-bridge-east-pt', name: 'Skyway Bridge East Abutment', x: -342, y: 28.8, z: 480, kind: 'bridge_end' },
+  { id: 'sky-bridge-west-pt', name: 'Skyway Bridge West Headland', x: -752, y: 24.0, z: 686, kind: 'bridge_end' },
+  { id: 'sky-bridge-toll', name: 'West Headland Toll Plaza', x: -840, y: 1.4, z: 660, kind: 'signalized', signalPhaseOffset: 6.5, hasCrosswalks: true },
+  { id: 'bayfront-w-jct', name: 'West Bayfront Promenade Jct', x: -840, y: 1.2, z: 520, kind: 'intersection', hasCrosswalks: true },
+
+  // 17. Reserved District Entry Spurs (Future Expansion Barrier Junctions)
+  { id: 'exp-apex-heights', name: 'Apex Heights Gate', x: -1680, y: 1.5, z: -690, kind: 'terminus', futureExpansion: true, expansionLabel: 'APEX HEIGHTS' },
+  { id: 'exp-observatory-hill', name: 'Observatory Hill Gate', x: -120, y: 16.0, z: -1260, kind: 'terminus', futureExpansion: true, expansionLabel: 'OBSERVATORY HILL' },
+  { id: 'exp-highfall-dam', name: 'Highfall Dam Gate', x: 1480, y: 10.0, z: -1120, kind: 'terminus', futureExpansion: true, expansionLabel: 'HIGHFALL DAM' },
+  { id: 'exp-the-foundry', name: 'The Foundry Gate', x: 2390, y: 0.4, z: 0, kind: 'terminus', futureExpansion: true, expansionLabel: 'THE FOUNDRY' },
+  { id: 'exp-the-static', name: 'The Static Gate', x: -2140, y: 0.4, z: 0, kind: 'terminus', futureExpansion: true, expansionLabel: 'THE STATIC' },
+  { id: 'exp-the-cinders', name: 'The Cinders Gate', x: -1460, y: 0.6, z: 960, kind: 'terminus', futureExpansion: true, expansionLabel: 'THE CINDERS' },
+  { id: 'exp-drift-island', name: 'Drift Island Ferry Pier', x: -240, y: 1.4, z: 1420, kind: 'terminus', futureExpansion: true, expansionLabel: 'DRIFT ISLAND' },
+  { id: 'exp-cold-harbor', name: 'Cold Harbor Gate', x: -2460, y: 0.6, z: 1820, kind: 'terminus', futureExpansion: true, expansionLabel: 'COLD HARBOR' },
+  { id: 'exp-saint-elias', name: 'Saint Elias Medical Gate', x: 1480, y: 0.6, z: 1060, kind: 'terminus', futureExpansion: true, expansionLabel: 'SAINT ELIAS' },
 ];
 
 export const PHONIX_ROAD_EDGES: RoadEdgeDef[] = [
@@ -949,7 +979,9 @@ export const PHONIX_ROAD_EDGES: RoadEdgeDef[] = [
   { id: 'in-ring-w2', name: 'Inner West Ring N', regionId: 'central', fromNodeId: 'in-w', toNodeId: 'in-nw', roadType: 'avenue' },
 
   // ---- D. Inner Ring -> Outer Boulevard Connectors & Bus Terminal Street ----
-  { id: 'conn-out-n', name: 'North Grand Parkway', regionId: 'central', fromNodeId: 'in-n', toNodeId: 'out-n', roadType: 'avenue' },
+  { id: 'conn-out-n1', name: 'North Grand Parkway S', regionId: 'central', fromNodeId: 'in-n', toNodeId: 'killa-srv-jct', roadType: 'avenue' },
+  { id: 'conn-out-n2', name: 'North Grand Parkway N', regionId: 'central', fromNodeId: 'killa-srv-jct', toNodeId: 'out-n', roadType: 'avenue' },
+  { id: 'killa-srv-road', name: 'KILLA Service Annex Road', regionId: 'central', fromNodeId: 'killa-srv-jct', toNodeId: 'killa-srv-bay', roadType: 'street' },
   { id: 'conn-out-s', name: 'South Grand Parkway', regionId: 'central', fromNodeId: 'in-s', toNodeId: 'out-s', roadType: 'avenue' },
   { id: 'conn-out-w', name: 'West Grand Parkway', regionId: 'central', fromNodeId: 'in-w', toNodeId: 'out-w', roadType: 'avenue' },
   { id: 'conn-out-e1', name: 'East Grand Parkway W', regionId: 'central', fromNodeId: 'in-e', toNodeId: 'bus-st-n', roadType: 'avenue' },
@@ -1711,6 +1743,31 @@ export const PHONIX_ROAD_EDGES: RoadEdgeDef[] = [
   { id: 'ring-s-sw', name: 'Outer South Causeway W', regionId: 'coastal', fromNodeId: 'ring-s', toNodeId: 'ring-sw', roadType: 'highway', lanesPerDir: 2, sidewalkWidth: 0, structure: 'bridge' },
   { id: 'ring-sw-w', name: 'Outer West Coastway', regionId: 'commercial', fromNodeId: 'ring-sw', toNodeId: 'ring-w', roadType: 'highway', lanesPerDir: 2, sidewalkWidth: 0, useTerrainElevation: true },
   { id: 'ring-w-nw', name: 'Outer West Timberline Pkwy', regionId: 'rural', fromNodeId: 'ring-w', toNodeId: 'ring-nw', roadType: 'highway', lanesPerDir: 2, sidewalkWidth: 0, useTerrainElevation: true },
+
+  // ---- H. Unified Meridian Skyway Graph Links, Bridge Approaches & Waterfront Road ----
+  { id: 'sky-conn-east-blvd', name: 'Eastgate Skyway Approach', regionId: 'central', fromNodeId: 'cds-e-s', toNodeId: 'sky-east-merge', roadType: 'avenue', lanesPerDir: 2 },
+  { id: 'sky-conn-ind-blvd', name: 'Freight Yard Skyway Link', regionId: 'industrial', fromNodeId: 'ind-560-s', toNodeId: 'sky-east-merge', roadType: 'avenue', lanesPerDir: 2, controlPoints: [{ x: 428, y: 0.05, z: 182 }] },
+  { id: 'sky-graph-onramp', name: 'Meridian Skyway East On-Ramp', regionId: 'central', fromNodeId: 'sky-east-merge', toNodeId: 'sky-east-top', roadType: 'ramp', lanesPerDir: 3, structure: 'overpass', logicalOnly: true, skywayLink: true },
+  { id: 'sky-graph-main-e', name: 'Meridian Skyway Elevated Deck E', regionId: 'central', fromNodeId: 'sky-east-top', toNodeId: 'sky-south-mid', roadType: 'highway', lanesPerDir: 6, structure: 'overpass', logicalOnly: true, skywayLink: true },
+  { id: 'sky-graph-main-w', name: 'Meridian Skyway Approach to Tunnel', regionId: 'central', fromNodeId: 'sky-south-mid', toNodeId: 'sky-west-tunnel-e', roadType: 'highway', lanesPerDir: 6, structure: 'overpass', logicalOnly: true, skywayLink: true },
+  { id: 'sky-graph-tunnel', name: 'Skyway Office Tower Tunnel', regionId: 'central', fromNodeId: 'sky-west-tunnel-e', toNodeId: 'sky-west-tunnel-w', roadType: 'highway', lanesPerDir: 6, structure: 'tunnel', logicalOnly: true, skywayLink: true },
+  { id: 'sky-graph-bay-app', name: 'Skyway Bayfront Curve', regionId: 'coastal', fromNodeId: 'sky-west-tunnel-w', toNodeId: 'sky-bridge-east-pt', roadType: 'highway', lanesPerDir: 6, structure: 'overpass', logicalOnly: true, skywayLink: true },
+  { id: 'sky-graph-bridge', name: 'Skyway Bridge Main Span', regionId: 'coastal', fromNodeId: 'sky-bridge-east-pt', toNodeId: 'sky-bridge-west-pt', roadType: 'highway', lanesPerDir: 6, structure: 'bridge', logicalOnly: true, skywayLink: true },
+  { id: 'sky-graph-west-ramp', name: 'West Headland Bridge Off-Ramp', regionId: 'coastal', fromNodeId: 'sky-bridge-west-pt', toNodeId: 'sky-bridge-toll', roadType: 'ramp', lanesPerDir: 3, structure: 'overpass', skywayLink: true },
+  { id: 'coast-waterfront-n', name: 'West Bayfront Promenade', regionId: 'coastal', fromNodeId: 'sky-bridge-toll', toNodeId: 'bayfront-w-jct', roadType: 'avenue', lanesPerDir: 2, hasTreeMedian: true, useTerrainElevation: true },
+  { id: 'coast-waterfront-e', name: 'Sapphire Headland Connector', regionId: 'coastal', fromNodeId: 'bayfront-w-jct', toNodeId: 'coast-west', roadType: 'avenue', lanesPerDir: 2, useTerrainElevation: true },
+  { id: 'coast-waterfront-ring', name: 'Coastal Toll Beltway Link', regionId: 'commercial', fromNodeId: 'sky-bridge-toll', toNodeId: 'comm-south-link', roadType: 'avenue', lanesPerDir: 2, controlPoints: [{ x: -990, y: 0.9, z: 540 }], useTerrainElevation: true },
+
+  // ---- I. Reserved District Entry Spurs (Future Expansion Barrier Junctions) ----
+  { id: 'spur-apex-heights', name: 'Apex Heights Reserved Blvd', regionId: 'commercial', fromNodeId: 'ring-nw', toNodeId: 'exp-apex-heights', roadType: 'avenue', lanesPerDir: 2, useTerrainElevation: true },
+  { id: 'spur-observatory-hill', name: 'Observatory Hill Ascent', regionId: 'mountain', fromNodeId: 'ring-n', toNodeId: 'exp-observatory-hill', roadType: 'avenue', lanesPerDir: 2, useTerrainElevation: true },
+  { id: 'spur-highfall-dam', name: 'Highfall Reservoir Access', regionId: 'mountain', fromNodeId: 'ring-ne', toNodeId: 'exp-highfall-dam', roadType: 'avenue', lanesPerDir: 2, useTerrainElevation: true },
+  { id: 'spur-the-foundry', name: 'The Foundry Industrial Spur', regionId: 'suburbs', fromNodeId: 'ring-e', toNodeId: 'exp-the-foundry', roadType: 'avenue', lanesPerDir: 2, useTerrainElevation: true },
+  { id: 'spur-the-static', name: 'The Static Nightlife Spur', regionId: 'commercial', fromNodeId: 'ring-w', toNodeId: 'exp-the-static', roadType: 'avenue', lanesPerDir: 2, useTerrainElevation: true },
+  { id: 'spur-the-cinders', name: 'The Cinders Old Town Spur', regionId: 'coastal', fromNodeId: 'comm-south-link', toNodeId: 'exp-the-cinders', roadType: 'avenue', lanesPerDir: 2, useTerrainElevation: true },
+  { id: 'spur-drift-island', name: 'Drift Island Ferry Causeway', regionId: 'coastal', fromNodeId: 'ring-s', toNodeId: 'exp-drift-island', roadType: 'avenue', lanesPerDir: 1, useTerrainElevation: true },
+  { id: 'spur-cold-harbor', name: 'Salt Flats & Cold Harbor Spur', regionId: 'coastal', fromNodeId: 'ring-sw', toNodeId: 'exp-cold-harbor', roadType: 'avenue', lanesPerDir: 2, useTerrainElevation: true },
+  { id: 'spur-saint-elias', name: 'Saint Elias Medical Parkway', regionId: 'desert', fromNodeId: 'ring-se', toNodeId: 'exp-saint-elias', roadType: 'avenue', lanesPerDir: 2, useTerrainElevation: true },
 ];
 
 export const PHONIX_ROAD_GRAPH = new RoadNetworkGraph(
@@ -1866,4 +1923,152 @@ export function sampleRoadCorridorFlatten(
   }
 
   return { factor: minFactor, baseY: targetY };
+}
+
+export interface RoadGraphValidationReport {
+  nodeCount: number;
+  edgeCount: number;
+  connectedComponents: number;
+  disconnectedEdges: string[];
+  deadEnds: { id: string; name: string; x: number; z: number }[];
+  futureExpansionGates: { id: string; name: string; x: number; y: number; z: number; yaw: number }[];
+  overlappingPairs: { a: string; b: string; x: number; z: number }[];
+}
+
+export function getFutureExpansionGates(): {
+  id: string;
+  label: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}[] {
+  const out: { id: string; label: string; x: number; y: number; z: number; yaw: number }[] = [];
+  for (const node of PHONIX_ROAD_GRAPH.getNodes()) {
+    if (!node.futureExpansion) continue;
+    const edges = PHONIX_ROAD_GRAPH.getEdges().filter(
+      (e) => e.def.fromNodeId === node.id || e.def.toNodeId === node.id,
+    );
+    let yaw = 0;
+    if (edges.length > 0) {
+      const e = edges[0];
+      const otherId = e.def.fromNodeId === node.id ? e.def.toNodeId : e.def.fromNodeId;
+      const other = PHONIX_ROAD_GRAPH.getNode(otherId);
+      if (other) {
+        yaw = Math.atan2(node.x - other.x, node.z - other.z);
+      }
+    }
+    out.push({
+      id: node.id,
+      label: node.expansionLabel ?? node.name ?? node.id,
+      x: node.x,
+      y: node.y,
+      z: node.z,
+      yaw,
+    });
+  }
+  return out;
+}
+
+/**
+ * Validates road graph connectivity, dead ends (excluding marked cul-de-sacs,
+ * tunnel portals, and future-expansion gates), and duplicate overlapping edges.
+ */
+export function validateRoadGraph(): RoadGraphValidationReport {
+  const nodes = PHONIX_ROAD_GRAPH.getNodes();
+  const edges = PHONIX_ROAD_GRAPH.getEdges();
+  const nodeIds = new Set(nodes.map((n) => n.id));
+  const degree = new Map<string, number>();
+  const adj = new Map<string, string[]>();
+  for (const n of nodes) {
+    degree.set(n.id, 0);
+    adj.set(n.id, []);
+  }
+
+  const disconnectedEdges: string[] = [];
+  for (const e of edges) {
+    const a = e.def.fromNodeId;
+    const b = e.def.toNodeId;
+    if (!nodeIds.has(a) || !nodeIds.has(b)) {
+      disconnectedEdges.push(e.def.id);
+      continue;
+    }
+    degree.set(a, (degree.get(a) ?? 0) + 1);
+    degree.set(b, (degree.get(b) ?? 0) + 1);
+    adj.get(a)!.push(b);
+    adj.get(b)!.push(a);
+  }
+
+  // Count connected components via BFS
+  const visited = new Set<string>();
+  let connectedComponents = 0;
+  for (const n of nodes) {
+    if (visited.has(n.id)) continue;
+    connectedComponents++;
+    const queue = [n.id];
+    visited.add(n.id);
+    while (queue.length > 0) {
+      const cur = queue.pop()!;
+      for (const nxt of adj.get(cur) ?? []) {
+        if (!visited.has(nxt)) {
+          visited.add(nxt);
+          queue.push(nxt);
+        }
+      }
+    }
+  }
+
+  const deadEnds: { id: string; name: string; x: number; z: number }[] = [];
+  for (const n of nodes) {
+    const deg = degree.get(n.id) ?? 0;
+    if (deg <= 1) {
+      const allowed =
+        n.kind === 'cul_de_sac' ||
+        n.kind === 'terminus' ||
+        n.kind === 'tunnel_portal' ||
+        n.futureExpansion;
+      if (!allowed) {
+        deadEnds.push({ id: n.id, name: n.name ?? n.id, x: n.x, z: n.z });
+      }
+    }
+  }
+
+  const overlappingPairs: { a: string; b: string; x: number; z: number }[] = [];
+  for (let i = 0; i < edges.length; i++) {
+    const ea = edges[i];
+    for (let j = i + 1; j < edges.length; j++) {
+      const eb = edges[j];
+      const sameEnds =
+        (ea.def.fromNodeId === eb.def.fromNodeId && ea.def.toNodeId === eb.def.toNodeId) ||
+        (ea.def.fromNodeId === eb.def.toNodeId && ea.def.toNodeId === eb.def.fromNodeId);
+      if (sameEnds) {
+        const mid = ea.points[Math.floor(ea.points.length * 0.5)];
+        overlappingPairs.push({
+          a: ea.def.id,
+          b: eb.def.id,
+          x: mid?.x ?? 0,
+          z: mid?.z ?? 0,
+        });
+      }
+    }
+  }
+
+  const gates = getFutureExpansionGates().map((g) => ({
+    id: g.id,
+    name: g.label,
+    x: g.x,
+    y: g.y,
+    z: g.z,
+    yaw: g.yaw,
+  }));
+
+  return {
+    nodeCount: nodes.length,
+    edgeCount: edges.length,
+    connectedComponents,
+    disconnectedEdges,
+    deadEnds,
+    futureExpansionGates: gates,
+    overlappingPairs,
+  };
 }

@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { BALANCE } from '../config/BalanceConfig';
+import { combatEvents } from '../combat/CombatEvents';
 import { SoundEffects } from '../audio/SoundEffects';
 import { CutsceneCameraOverride } from '../camera/ThirdPersonCamera';
 import { EnemyClassStats, EnemyEntity } from '../enemies/EnemyEntity';
@@ -8,7 +10,9 @@ import { PlayerController } from '../player/PlayerController';
 import {
   BossBarTelemetry,
   DamageEvent,
+  DialogueChoiceState,
   DialogueLineState,
+  DialogueTone,
   MissionObjectiveState,
   MissionTelemetry,
 } from '../types';
@@ -19,11 +23,14 @@ import {
   DynamicProp,
 } from '../world/DynamicObjectManager';
 import {
+  MISSION2_MARK_CHOICE,
+  MISSION2_MARK_REPLIES,
   MISSION2_PARTA_CONSOLE_COMMS,
   MISSION2_PARTA_HALE_FALL_COMMS,
   MISSION2_PARTA_MARK_INTRO_LINES,
   MISSION2_PARTA_OVERPOWER_LINES,
 } from './DialogueData';
+import { incrementToneCountInSave } from './StorySave';
 import {
   DialogueAudioAdapter,
   DialogueScriptLine,
@@ -134,6 +141,11 @@ export class Mission2PartAController {
   private activeComms: DialogueScriptLine | null = null;
   private commsTimer = 0;
   private audioAdapter?: DialogueAudioAdapter;
+  private activeDialogueChoice: DialogueChoiceState | null = null;
+  private markChoiceShown = false;
+  private markReplyQueue: DialogueScriptLine[] = [];
+  private markStaggerTimer = 0;
+  private parryUnsub?: () => void;
 
   // Arena props spawned via DynamicObjectManager so Telekinesis has ammunition
   private readonly spawnedProps: DynamicProp[] = [];
@@ -200,6 +212,25 @@ export class Mission2PartAController {
       updateTelekinesisHold: () => {},
     };
     this.bossEnemyProxy = proxy as unknown as EnemyEntity;
+
+    // Perfect Guard Burn parry staggers Mark briefly (0.5s) without opening him up
+    // Mark's grab_throw attack cannot be parried
+    this.parryUnsub = combatEvents.on('parry', (payload) => {
+      if (this.phase !== 'boss_fight' || !payload.perfect) return;
+      if (this.markAttack === 'grab_throw' || this.playerGrabbed) return;
+      this.markStaggerTimer = 0.5;
+      this.markVel.set(0, 0, 0);
+      this.markChargeGlow = 0.45;
+      this.particles.emitBurst(
+        new THREE.Vector3(this.markPos.x, this.markPos.y + 1.35, this.markPos.z),
+        10,
+        0xfb923c,
+        4.5,
+        0.32,
+        4,
+        1.0,
+      );
+    });
   }
 
   private spawnArenaProps(): void {
@@ -378,6 +409,17 @@ export class Mission2PartAController {
     return this.phase === 'boss_fight' ? this.bossEnemyProxy : null;
   }
 
+  /**
+   * Sungaze vs Vanguard (Mark): tiny stagger only (~0.2s), never opens him up,
+   * and respects the 75% HP floor so the scripted overpower remains intact.
+   */
+  public applySungazeHit(damage: number): void {
+    if (this.phase !== 'boss_fight' || this.overpowerActive) return;
+    this.markStaggerTimer = Math.max(this.markStaggerTimer, BALANCE.sungaze.markBossStaggerSec);
+    this.markHp = Math.max(MARK_MAX_HP * 0.75, this.markHp - Math.max(0, damage * 0.35));
+    this.sound.playUiClick();
+  }
+
   public getAlarmIntensity(): number {
     return this.alarmIntensity;
   }
@@ -450,8 +492,46 @@ export class Mission2PartAController {
     }
   }
 
+  public isDialogueChoiceActive(): boolean {
+    return this.activeDialogueChoice !== null;
+  }
+
+  public isMarkGrabActive(): boolean {
+    return this.markAttack === 'grab_throw' || this.playerGrabbed;
+  }
+
+  public selectDialogueTone(tone: DialogueTone): boolean {
+    if (!this.activeDialogueChoice) return false;
+    if (this.activeDialogueChoice.id === MISSION2_MARK_CHOICE.id) {
+      this.activeDialogueChoice = null;
+      incrementToneCountInSave(tone);
+      this.sound.playUiClick();
+      this.markReplyQueue = [...MISSION2_MARK_REPLIES[tone]];
+      const first = this.markReplyQueue.shift();
+      if (first) {
+        this.setCutsceneLine(first);
+      } else {
+        this.beginBossFight();
+      }
+      return true;
+    }
+    return false;
+  }
+
   public advanceDialogue(): void {
+    if (this.activeDialogueChoice) return;
+
     if (this.phase === 'mark_intro_cutscene') {
+      if (!this.markChoiceShown) {
+        this.markChoiceShown = true;
+        this.activeDialogueChoice = MISSION2_MARK_CHOICE;
+        return;
+      }
+      if (this.markReplyQueue.length > 0) {
+        const next = this.markReplyQueue.shift()!;
+        this.setCutsceneLine(next);
+        return;
+      }
       this.introIndex++;
       if (this.introIndex >= MISSION2_PARTA_MARK_INTRO_LINES.length) {
         this.activeCutsceneLine = null;
@@ -551,6 +631,11 @@ export class Mission2PartAController {
     const rawDamage = Math.max(4, Math.round(event.amount * 0.55));
     this.markHp = Math.max(MARK_MIN_HP, this.markHp - rawDamage);
     this.markChargeGlow = Math.max(this.markChargeGlow, 0.35);
+
+    // Blaze Fist & Quake deal reduced micro-stagger on Mark without opening him up
+    if (event.isHeavyBreak && this.markAttack !== 'grab_throw' && !this.playerGrabbed) {
+      this.markStaggerTimer = Math.max(this.markStaggerTimer, 0.18);
+    }
 
     const hitPos = new THREE.Vector3(event.hitPoint.x, event.hitPoint.y, event.hitPoint.z);
     this.particles.emitBurst(hitPos, 10, 0x38bdf8, 5.2, 0.35, 6, 1.2);
@@ -946,6 +1031,14 @@ export class Mission2PartAController {
   ): void {
     const pPos = playerController.position;
     this.markChargeGlow = Math.max(0, this.markChargeGlow - dt * 1.4);
+
+    if (this.markStaggerTimer > 0) {
+      this.markStaggerTimer = Math.max(0, this.markStaggerTimer - dt);
+      this.markVel.multiplyScalar(Math.max(0, 1 - dt * 10));
+      this.moveMarkInSpire(dt);
+      this.syncMarkVisual(dt, 'idle');
+      return;
+    }
 
     // Update ground slam shockwave expansion
     if (this.markShockwaveActive) {
@@ -1507,12 +1600,15 @@ export class Mission2PartAController {
         this.phase === 'boss_fight'
           ? Math.max(0, Math.ceil(BOSS_SURVIVAL_SECONDS - this.bossElapsedSec))
           : null,
+      activeDialogueChoice: this.activeDialogueChoice,
     };
   }
 
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.parryUnsub?.();
+    this.parryUnsub = undefined;
     this.audioAdapter?.stopLine();
     for (const p of this.spawnedProps) {
       this.dynamicObjects.unregisterProp(p.id);

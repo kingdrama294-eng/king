@@ -11,10 +11,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { AudioBusVolumes } from '../game/audio/SoundManifest';
-import {
-  CAMERA_RECENTRE_BINDING_LABEL,
-  DEFAULT_CAMERA_COMFORT,
-} from '../game/camera/CameraBalanceConfig';
+import { DEFAULT_CAMERA_COMFORT } from '../game/camera/CameraBalanceConfig';
 import {
   CameraComfortSettings,
   CameraFollowStrength,
@@ -34,6 +31,9 @@ interface PauseMenuModalProps {
   onUpdateCameraComfort?: (patch: Partial<CameraComfortSettings>) => void;
   onToggleReducedMotion?: (enabled: boolean) => void;
   onToggleMute: () => void;
+  showTutorialPrompts?: boolean;
+  onToggleTutorialPrompts?: (show: boolean) => void;
+  nestClockLabel?: string | null;
   onQuitToTitle: () => void;
 }
 
@@ -59,18 +59,25 @@ const SHAKE_OPTS: { value: CameraShakeLevel; label: string }[] = [
 ];
 
 const CONTROLS_REF: { keys: string; label: string }[] = [
-  { keys: 'WASD', label: 'Move / Drive' },
-  { keys: 'Mouse', label: 'Orbit / Aim Camera' },
-  { keys: CAMERA_RECENTRE_BINDING_LABEL, label: 'Recentre Camera' },
-  { keys: 'C / Tab', label: 'Follow / Wide / Cockpit View' },
-  { keys: 'Shift', label: 'Sprint / Boost' },
-  { keys: 'Space (2x)', label: 'Jump / Toggle Flight' },
-  { keys: 'Ctrl / C', label: 'Descend / Crouch' },
-  { keys: 'E / Enter', label: 'Interact / Enter Vehicle' },
-  { keys: '1–4', label: 'Abilities / Phoenix Cry (1)' },
-  { keys: 'LMB / Q / RMB', label: 'Primary Attack / Melee' },
-  { keys: 'M / K / P', label: 'Map / Customize / Settings' },
-  { keys: 'Esc', label: 'Pause / Close Modal' },
+  { keys: 'WASD', label: 'Move' },
+  { keys: 'Mouse', label: 'Look / Aim' },
+  { keys: 'Space / 2x Space', label: 'Jump / Fly (Ledge Pop-Up)' },
+  { keys: 'F', label: 'Stop Flying' },
+  { keys: 'Shift', label: 'Flame Dash (Ground) / Boost (Flight)' },
+  { keys: 'C', label: 'Crouch / Descend / Dive (Fast Flight)' },
+  { keys: 'A / D (2x Air)', label: 'Wing Roll Dodge' },
+  { keys: 'LMB (Tap / Hold)', label: '5-Hit Combo / Blaze Fist / Throw' },
+  { keys: 'RMB', label: 'Grab Enemy, Car, Lamppost or Debris' },
+  { keys: 'E', label: 'Interact / Takedown / Pin Held Enemy' },
+  { keys: 'Q (Hold)', label: 'Guard Burn (0.2s Perfect Parry)' },
+  { keys: 'X', label: 'Quake Ground Pound' },
+  { keys: 'R (Tap / Hold)', label: 'Spark Burst Fire Bolt' },
+  { keys: 'Z (Tap / Hold / Fly 3s)', label: 'Sungaze: Pinpoint / Sunbeam / Daybreak' },
+  { keys: 'V', label: 'Toggle Heat Sight' },
+  { keys: 'L', label: 'Flashlight (THE VAULT)' },
+  { keys: 'N', label: 'Use Nano-Medkit' },
+  { keys: '1–4', label: 'Hero Powers' },
+  { keys: 'Esc / `', label: 'Pause Menu / Developer Menu' },
 ];
 
 export function PauseMenuModal({
@@ -86,6 +93,9 @@ export function PauseMenuModal({
   onUpdateCameraComfort,
   onToggleReducedMotion,
   onToggleMute,
+  showTutorialPrompts = true,
+  onToggleTutorialPrompts,
+  nestClockLabel = null,
   onQuitToTitle,
 }: PauseMenuModalProps) {
   const [view, setView] = useState<'main' | 'settings' | 'controls'>('main');
@@ -113,6 +123,11 @@ export function PauseMenuModal({
                   ? 'Controls'
                   : 'Paused'}
             </h2>
+            {nestClockLabel && (
+              <div className="mt-0.5 font-mono-tabular text-[11px] text-amber-300/90">
+                {nestClockLabel}
+              </div>
+            )}
           </div>
           {view !== 'main' && (
             <button
@@ -219,6 +234,26 @@ export function PauseMenuModal({
                 className="mt-1.5 h-1.5 w-full cursor-pointer accent-orange-400"
               />
             </div>
+
+            {onToggleTutorialPrompts && (
+              <div className="flex items-center justify-between border-t border-white/10 pt-3">
+                <span className="text-xs font-semibold text-slate-200">
+                  Show tutorial prompts
+                </span>
+                <button
+                  type="button"
+                  aria-pressed={showTutorialPrompts}
+                  onClick={() => onToggleTutorialPrompts(!showTutorialPrompts)}
+                  className={`rounded border px-2.5 py-1 text-[10px] font-bold uppercase transition-colors ${
+                    showTutorialPrompts
+                      ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                      : 'border-white/15 bg-slate-900 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {showTutorialPrompts ? 'On' : 'Off'}
+                </button>
+              </div>
+            )}
 
             {/* Camera Comfort Settings */}
             {onUpdateCameraComfort && (

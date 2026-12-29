@@ -1,8 +1,11 @@
+import { useState } from 'react';
 import {
   AlertTriangle,
   CloudFog,
   CloudLightning,
   CloudRain,
+  Eye,
+  EyeOff,
   Flame,
   HeartPulse,
   HelpCircle,
@@ -29,10 +32,25 @@ import {
 } from 'lucide-react';
 import { AudioBusVolumes } from '../game/audio/SoundManifest';
 import {
+  VAULT_PART_B_CARD_SUB20,
+  VAULT_PART_B_CARD_SUB30,
+  VAULT_PART_B_TBC_SUBTITLE,
+  VAULT_PART_B_TBC_TITLE,
+} from '../game/mission/Mission7PartBContent';
+import {
+  HOLLOW_BOSS_LABEL,
+  HOLLOW_CALMED_BADGE,
+  MISSION_7_COMPLETE_TITLE,
+  MISSION_7_PART_C_TBC,
+  MISSION_8_SUBTITLE,
+  MISSION_8_TITLE_CARD,
+} from '../game/mission/Mission7PartCContent';
+import {
   AbilityId,
   CharacterQualityLevel,
   ControlModePreference,
   DestructionLevel,
+  DialogueTone,
   GraphicsQualityPreference,
   MobileControlSettings,
   NightModeOverride,
@@ -40,7 +58,10 @@ import {
   ShadowsOverride,
   WeatherOverride,
 } from '../game/types';
+import { DialogueChoiceOverlay } from './DialogueChoiceOverlay';
+import { EmberGaugeHUD } from './EmberGaugeHUD';
 import { HeroPowerBar } from './HeroPowerBar';
+import { LoadoutQuickWheel } from './LoadoutQuickWheel';
 import { MinimapHUD } from './MinimapHUD';
 import { ObjectiveHUD } from './ObjectiveHUD';
 
@@ -48,6 +69,8 @@ interface GameHUDProps {
   telemetry: PlayerTelemetry;
   controlsExpanded: boolean;
   showPerfCounter: boolean;
+  hudHidden?: boolean;
+  onToggleHudHidden?: () => void;
   isFullscreen: boolean;
   fullscreenSupported: boolean;
   onToggleControls: () => void;
@@ -76,6 +99,14 @@ interface GameHUDProps {
   onSetWeatherOverride?: (mode: WeatherOverride) => void;
   onUseMedkit?: () => void;
   onTriggerHeroPower?: (slot: number) => void;
+  onTriggerHeroCallIn?: (slot: number) => void;
+  onAssignLoadoutSlot?: (slotIndex: number, powerId: import('../game/types').HeroPowerId | null) => void;
+  onSelectDialogueTone?: (tone: DialogueTone) => void;
+  onSelectConfessionChoice?: (choice: import('../game/types').HaleConfessionChoice) => void;
+  onDismissConfessionComingSoon?: () => void;
+  onDismissVaultComingSoon?: () => void;
+  onExitVault?: () => void;
+  onDismissMission7RooftopEnding?: () => void;
 }
 
 const AUDIO_SLIDERS: { key: keyof AudioBusVolumes; label: string }[] = [
@@ -125,45 +156,51 @@ const CONTROL_GROUPS: {
   items: { keys: string; label: string }[];
 }[] = [
   {
-    title: 'Movement',
+    title: 'Movement & Flight',
     items: [
       { keys: 'WASD', label: 'Move' },
-      { keys: 'Shift', label: 'Dash (Tap) / Sprint / Boost' },
-      { keys: 'Space / Ctrl', label: 'Jump / Crouch / Alt' },
-      { keys: 'R', label: 'Respawn' },
+      { keys: 'Mouse', label: 'Look / Aim' },
+      { keys: 'Shift', label: 'Flame Dash (Ground) / Boost (Flight)' },
+      { keys: 'Space / 2x Space', label: 'Jump / Fly (Ledge Pop-Up)' },
+      { keys: 'F', label: 'Stop Flying' },
+      { keys: 'C', label: 'Crouch / Descend / Dive (Fast Air)' },
+      { keys: 'A / D (2x Air)', label: 'Wing Roll Dodge' },
     ],
   },
   {
-    title: 'Abilities',
+    title: 'Combat & Starting Kit',
     items: [
-      { keys: '1–4', label: 'Select Ability' },
-      { keys: 'LMB', label: 'Cast / Throw / Flash' },
-      { keys: '2x Space / F', label: 'Toggle / Exit Flight' },
-      { keys: 'X', label: 'Flash Travel (Air)' },
-      { keys: 'T', label: 'TK / Flame Nova' },
-      { keys: 'Q / RMB', label: 'Melee Strike' },
-      { keys: 'G', label: 'Kinetic Guard' },
+      { keys: 'LMB (Tap)', label: '5-Hit Combo (Ember Finisher)' },
+      { keys: 'LMB (Hold)', label: 'Blaze Fist (Breaks Armor/Guard)' },
+      { keys: 'RMB', label: 'Grab Enemy, Car, Lamppost or Debris' },
+      { keys: 'LMB (Holding)', label: 'Throw (Stuns Non-Lethally)' },
+      { keys: 'E', label: 'Interact / Takedown / Pin Held Enemy' },
+      { keys: 'Q (Hold)', label: 'Guard Burn (0.2s Perfect Parry)' },
+      { keys: 'X', label: 'Quake Ground Pound' },
+      { keys: 'R (Tap / Hold)', label: 'Spark Burst Fire Bolt' },
+      { keys: 'V', label: 'Toggle Heat Sight' },
     ],
   },
   {
-    title: 'Vehicles',
+    title: 'Powers & Vehicles',
     items: [
+      { keys: '1–4', label: 'Hero Powers (4-Slot Loadout)' },
+      { keys: 'Hold G', label: 'Ignite (Flare Time, full Ember)' },
+      { keys: 'Hold Tab', label: 'Loadout Quick Wheel (Slow-Mo)' },
+      { keys: 'Alt + 1–4', label: 'Ally Call-In (Spared Heroes)' },
       { keys: 'Enter / E', label: 'Enter or Exit Vehicle' },
-      { keys: 'F', label: 'Car Horn (Driving)' },
-      { keys: 'C / Tab', label: 'Follow / Wide / Cockpit' },
+      { keys: 'Tab', label: 'Camera View (Riding)' },
       { keys: 'MMB', label: 'Recentre Camera' },
     ],
   },
   {
-    title: 'Interaction',
+    title: 'Menus',
     items: [
-      { keys: 'E', label: 'Lift / Sync Node / Interact' },
-      { keys: 'M', label: 'Meridian Telemetry Map' },
-      { keys: 'K', label: 'Hero Customize' },
-      { keys: 'B / 5–8', label: 'Emotes' },
-      { keys: 'H', label: 'Hide / Show Mobile UI' },
-      { keys: 'P', label: 'Controls & Settings' },
-      { keys: 'F3', label: 'Perf Panel' },
+      { keys: 'Esc', label: 'Pause Menu & Controls' },
+      { keys: '`', label: 'Developer Menu' },
+      { keys: 'M / K / P', label: 'Map / Customize / Settings' },
+      { keys: 'U', label: 'Hide / Show All UI' },
+      { keys: 'F3', label: 'Perf Diagnostics' },
     ],
   },
 ];
@@ -185,6 +222,8 @@ export function GameHUD({
   telemetry,
   controlsExpanded,
   showPerfCounter,
+  hudHidden = false,
+  onToggleHudHidden,
   isFullscreen,
   fullscreenSupported,
   onToggleControls,
@@ -213,7 +252,69 @@ export function GameHUD({
   onSetWeatherOverride,
   onUseMedkit,
   onTriggerHeroPower,
+  onTriggerHeroCallIn,
+  onAssignLoadoutSlot,
+  onSelectDialogueTone,
+  onSelectConfessionChoice,
+  onDismissConfessionComingSoon,
+  onDismissVaultComingSoon,
+  onExitVault,
+  onDismissMission7RooftopEnding,
 }: GameHUDProps) {
+  const [hudPanels, setHudPanels] = useState<{
+    playerCard: boolean;
+    minimap: boolean;
+    alerts: boolean;
+    vitals: boolean;
+    bottomBars: boolean;
+    reticle: boolean;
+  }>(() => {
+    const defaults = {
+      playerCard: true,
+      minimap: true,
+      alerts: true,
+      vitals: true,
+      bottomBars: true,
+      reticle: true,
+    };
+    try {
+      const raw = window.localStorage.getItem('phonix_hud_panels');
+      if (!raw) return defaults;
+      const parsed = JSON.parse(raw);
+      return { ...defaults, ...parsed };
+    } catch {
+      return defaults;
+    }
+  });
+  const [hudMenuOpen, setHudMenuOpen] = useState(false);
+
+  const toggleHudPanel = (key: keyof typeof hudPanels) => {
+    setHudPanels((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      try {
+        window.localStorage.setItem('phonix_hud_panels', JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+  const showAllPanels = () => {
+    const next = {
+      playerCard: true,
+      minimap: true,
+      alerts: true,
+      vitals: true,
+      bottomBars: true,
+      reticle: true,
+    };
+    setHudPanels(next);
+    try {
+      window.localStorage.setItem('phonix_hud_panels', JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+  };
   const isMissionMode =
     telemetry.mission.mode === 'mission1_part_a' ||
     telemetry.mission.mode === 'mission1_part_b' ||
@@ -224,7 +325,9 @@ export function GameHUD({
     telemetry.mission.mode === 'mission4_part_a' ||
     telemetry.mission.mode === 'mission4_part_b' ||
     telemetry.mission.mode === 'mission5_part_a' ||
-    telemetry.mission.mode === 'mission5_part_b';
+    telemetry.mission.mode === 'mission5_part_b' ||
+    telemetry.mission.mode === 'mission6_part_a' ||
+    telemetry.mission.mode === 'mission6_part_b';
   const isHideoutMode = telemetry.mission.mode === 'hales_hideout';
   const isPartB = telemetry.mission.mode === 'mission1_part_b';
   const isMission2 = telemetry.mission.mode === 'mission2_part_a';
@@ -234,6 +337,10 @@ export function GameHUD({
   const isMission4A = telemetry.mission.mode === 'mission4_part_a';
   const isMission5A = telemetry.mission.mode === 'mission5_part_a';
   const isMission5B = telemetry.mission.mode === 'mission5_part_b';
+  const isMission6A = telemetry.mission.mode === 'mission6_part_a';
+  const isMission6B = telemetry.mission.mode === 'mission6_part_b';
+  void isMission6A;
+  void isMission6B;
   const isCutscene = telemetry.mission.cutsceneActive;
 
   const healthPct = Math.max(
@@ -283,7 +390,7 @@ export function GameHUD({
     ? isHideoutMode
       ? 'Press E to interact'
       : missionPrompt.includes('Collect')
-        ? 'Decrypts KILLA archive & grants +40 Embers'
+        ? 'Decrypts KILLA archive & grants +40 Kindling'
         : missionPrompt.includes('knock out')
           ? 'Hold E (1s) for non-lethal takedown'
           : missionPrompt.includes('keycard')
@@ -472,6 +579,43 @@ export function GameHUD({
         </div>
       )}
 
+      {/* Mission 5 Part A: Emergency Passphrase Test Prompt */}
+      {isMission5A && telemetry.mission.passphrasePromptActive && !isCutscene && (
+        <div className="pointer-events-none fixed top-44 left-3 z-30 rounded-md border border-emerald-400/55 bg-[#05110c]/94 px-3 py-1.5 shadow-lg sm:left-4">
+          <div className="flex items-center gap-2 font-mono-tabular text-[10px] font-bold tracking-wider text-emerald-200 uppercase">
+            <span className="rounded border border-emerald-400/70 bg-emerald-500/20 px-1.5 py-0.5 text-[9px] text-emerald-100">
+              H
+            </span>
+            <span>Ask Passphrase</span>
+          </div>
+        </div>
+      )}
+
+      {/* Mission 3: Arena Power Outage subtle emergency vignette (zero backdrop-blur) */}
+      {telemetry.mission.arenaPowerOutage && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-10"
+          style={{
+            background:
+              'radial-gradient(circle at 50% 50%, rgba(0,0,0,0) 42%, rgba(2,6,18,0.58) 100%)',
+          }}
+        />
+      )}
+
+      {/* Mission 3: Glowing Red LIVE Broadcast Badge */}
+      {telemetry.mission.liveBroadcastBadge && (
+        <div className="pointer-events-none fixed top-4 right-4 z-30 flex items-center gap-2 rounded border border-red-500/80 bg-[#1a0406]/92 px-3 py-1 shadow-[0_0_20px_rgba(239,68,68,0.45)]">
+          <span
+            aria-hidden="true"
+            className="h-2.5 w-2.5 animate-pulse rounded-full bg-red-500 shadow-[0_0_10px_#ef4444]"
+          />
+          <span className="font-mono-tabular text-xs font-black tracking-[0.22em] text-red-200 uppercase">
+            LIVE
+          </span>
+        </div>
+      )}
+
       {/* Mission 5 Part A: Status Banner */}
       {isMission5A && telemetry.mission.statusBanner && (
         <div className="pointer-events-none fixed inset-x-0 top-16 z-30 flex justify-center px-4">
@@ -540,6 +684,31 @@ export function GameHUD({
           }}
         />
       )}
+      {isMission5B &&
+        (telemetry.mission.mindscapeMemoryEffect === 'hand_glass' ||
+          telemetry.mission.handGlassForeshadow) && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed inset-0 z-30 flex items-center justify-center"
+            style={{
+              opacity: Math.max(0.25, Math.min(1, telemetry.mission.handGlassOpacity ?? 0.65)),
+              background:
+                'radial-gradient(circle at 50% 50%, rgba(226,232,240,0.08) 25%, rgba(15,23,42,0.72) 100%)',
+              boxShadow: 'inset 0 0 110px rgba(186,230,253,0.45)',
+            }}
+          >
+            <svg
+              viewBox="0 0 220 260"
+              className="h-64 w-56 text-slate-200/75"
+              fill="currentColor"
+            >
+              <path d="M96 142c-6-26-18-58-16-66 3-8 13-6 18 14 4 17 8 34 8 34s-1-68 7-74c8-6 15 4 16 20 1 18 1 52 1 52s10-61 20-62c9-1 14 10 10 28-4 20-10 42-10 42s18-41 26-38c8 3 8 16-2 36-9 19-16 36-18 48 6-6 20-14 25-6 5 8-12 31-24 44-16 17-34 28-49 23-18-6-26-26-23-47-6-4-14-14-11-22 3-7 13-2 23 14z" />
+              <line x1="88" y1="185" x2="88" y2="245" stroke="rgba(226,232,240,0.55)" strokeWidth="4" strokeLinecap="round" />
+              <line x1="112" y1="190" x2="112" y2="250" stroke="rgba(226,232,240,0.55)" strokeWidth="5" strokeLinecap="round" />
+              <line x1="138" y1="186" x2="138" y2="246" stroke="rgba(226,232,240,0.48)" strokeWidth="4" strokeLinecap="round" />
+            </svg>
+          </div>
+        )}
       {isMission5B && telemetry.mission.mindscapeMemoryLabel && (
         <div className="pointer-events-none fixed inset-x-0 top-20 z-30 flex justify-center px-4">
           <div className="rounded-md border border-purple-300/50 bg-[#080414]/92 px-4 py-1.5 font-mono-tabular text-[11px] font-bold tracking-[0.26em] text-purple-200 uppercase shadow-xl">
@@ -618,13 +787,49 @@ export function GameHUD({
         />
       )}
 
+      {/* Minimal corner button to restore UI when hidden (or quick-hide UI anytime) */}
+      {!isCutscene && (hudHidden || !hudPanels.playerCard) && (
+        <div className="safe-area-hud pointer-events-none fixed top-0 left-0 z-20 flex items-center gap-1.5">
+          {onToggleHudHidden && (
+            <button
+              type="button"
+              title={hudHidden ? 'Show UI (U)' : 'Hide All UI (U)'}
+              onClick={(e) => {
+                onToggleHudHidden();
+                e.currentTarget.blur();
+              }}
+              className={`pointer-events-auto inline-flex items-center gap-1 rounded-md border border-white/15 bg-slate-950/75 px-2 py-1 text-[10px] font-semibold text-slate-200 transition-opacity hover:opacity-100 ${
+                hudHidden ? 'opacity-25' : 'opacity-80'
+              }`}
+            >
+              {hudHidden ? <Eye className="h-3 w-3 text-sky-300" /> : <EyeOff className="h-3 w-3 text-slate-300" />}
+              <span>{hudHidden ? 'UI' : 'Hide'}</span>
+              <kbd className="font-mono-tabular text-[9px] text-slate-400">U</kbd>
+            </button>
+          )}
+          {!hudHidden && !hudPanels.playerCard && (
+            <button
+              type="button"
+              onClick={(e) => {
+                showAllPanels();
+                e.currentTarget.blur();
+              }}
+              className="pointer-events-auto rounded-md border border-sky-400/35 bg-slate-950/80 px-2 py-1 text-[10px] font-semibold text-sky-200 opacity-75 hover:opacity-100"
+            >
+              Show Panels
+            </button>
+          )}
+        </div>
+      )}
+
+      {!hudHidden && (
       <div className="safe-area-hud pointer-events-none fixed inset-0 z-10 flex flex-col justify-between">
         {/* Top HUD Grid: Left (Player Card + Minimap), Center (Dynamic Alerts), Right (Vitals + Compact F3) */}
-        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 gap-y-1.5 sm:gap-x-3 md:grid-cols-[auto_minmax(0,1fr)_auto]">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 gap-y-1.5 sm:gap-x-3 lg:grid-cols-[auto_minmax(220px,1fr)_auto]">
           {/* Top-Left: Compact Player Card (Hidden cleanly during opening cutscene) */}
-          {!isCutscene && (
+          {!isCutscene && hudPanels.playerCard && (
             <div className="col-start-1 row-start-1 min-w-0">
-              <div className="pointer-events-auto w-full max-w-[234px] rounded-lg border border-cyan-400/20 bg-[#060d18]/92 px-2 py-1.5 shadow-lg sm:max-w-[258px] sm:px-3 sm:py-2">
+              <div className="pointer-events-auto w-full max-w-[244px] rounded-lg border border-cyan-400/20 bg-[#060d18]/92 px-2 py-1.5 shadow-lg sm:max-w-[268px] sm:px-3 sm:py-2">
                 <div className="flex items-center justify-between gap-1.5">
                   <div className="min-w-0">
                     <h1 className="font-display text-sm leading-none font-bold tracking-wider text-white sm:text-lg">
@@ -634,7 +839,7 @@ export function GameHUD({
                       {isMissionMode
                         ? telemetry.mission.partLabel || 'Mission 1 · Labs'
                         : isHideoutMode
-                          ? "Hale's Hideout · Line 4"
+                          ? 'THE NEST · Line 4'
                           : 'Meridian 2030'}
                     </div>
                   </div>
@@ -697,9 +902,69 @@ export function GameHUD({
                           </span>
                         </button>
                       )}
+                      <button
+                        type="button"
+                        title="Hide or customize UI panels (U hides all)"
+                        onClick={(e) => {
+                          setHudMenuOpen((prev) => !prev);
+                          e.currentTarget.blur();
+                        }}
+                        className="inline-flex items-center justify-center rounded border border-white/20 bg-slate-800/80 p-1 text-slate-200 transition-colors hover:border-sky-400/50 hover:text-white"
+                      >
+                        <EyeOff className="h-3 w-3" />
+                      </button>
                     </div>
                   )}
                 </div>
+
+                {hudMenuOpen && (
+                  <div className="mt-1.5 rounded-md border border-white/15 bg-slate-950/95 p-2 text-[10px] text-slate-200 shadow-xl">
+                    <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-white/10">
+                      <span className="font-semibold tracking-wider text-sky-300 uppercase">
+                        UI Visibility
+                      </span>
+                      {onToggleHudHidden && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            setHudMenuOpen(false);
+                            onToggleHudHidden();
+                            e.currentTarget.blur();
+                          }}
+                          className="rounded border border-sky-400/45 bg-sky-500/20 px-1.5 py-0.5 font-semibold text-sky-200 hover:bg-sky-500/30"
+                        >
+                          Hide All (U)
+                        </button>
+                      )}
+                    </div>
+                    <div className="mt-1.5 grid grid-cols-2 gap-1">
+                      {(
+                        [
+                          ['playerCard', 'Player Card'],
+                          ['minimap', 'Minimap'],
+                          ['alerts', 'Events / 911'],
+                          ['vitals', 'Vitals'],
+                          ['bottomBars', 'Ability Bars'],
+                          ['reticle', 'Crosshair'],
+                        ] as const
+                      ).map(([k, label]) => (
+                        <button
+                          key={k}
+                          type="button"
+                          onClick={() => toggleHudPanel(k)}
+                          className={`rounded border px-1.5 py-0.5 text-left font-medium transition-colors ${
+                            hudPanels[k]
+                              ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
+                              : 'border-white/10 bg-slate-900 text-slate-500'
+                          }`}
+                        >
+                          {hudPanels[k] ? '● ' : '○ '}
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {isMissionMode ? (
                   <p className="mt-1.5 text-[11px] leading-snug text-slate-300">
@@ -725,7 +990,7 @@ export function GameHUD({
                     <div className="mt-1 flex items-center gap-2 border-t border-white/10 pt-1 text-[10px] sm:text-[11px]">
                       <span className="inline-flex items-center gap-1 font-mono-tabular font-semibold text-orange-300">
                         <Flame className="h-3 w-3 text-orange-400" />
-                        {act2.embers} Embers
+                        {act2.embers} Kindling
                       </span>
                       <span className="text-slate-600">·</span>
                       <span className="font-mono-tabular text-cyan-300">
@@ -830,17 +1095,17 @@ export function GameHUD({
           )}
 
           {/* Minimap directly beneath Top-Left Card (Open World only) */}
-          {!isMissionMode && !isHideoutMode && (
+          {!isMissionMode && !isHideoutMode && hudPanels.minimap && (
             <div className="col-start-1 row-start-2 hidden justify-self-start sm:block">
               <MinimapHUD telemetry={telemetry} onOpenMap={onOpenMap} />
             </div>
           )}
 
           {/* Top-Center: Boss Bar, Banners, Emergency Status & Active Enemy Target */}
-          {hasCenterAlert && (
+          {hasCenterAlert && hudPanels.alerts && (
             <div
-              className={`col-span-2 row-start-3 flex w-full flex-col items-center gap-1.5 justify-self-center sm:row-start-2 md:col-span-1 md:col-start-2 md:row-start-1 md:row-span-2 ${
-                bossBar ? 'max-w-[380px]' : 'max-w-[260px]'
+              className={`col-span-2 row-start-3 flex w-full flex-col items-center gap-1.5 justify-self-center sm:row-start-2 lg:col-span-1 lg:col-start-2 lg:row-start-1 lg:row-span-2 ${
+                bossBar ? 'max-w-[380px]' : 'max-w-[280px]'
               }`}
             >
               {bossBar && (
@@ -901,6 +1166,41 @@ export function GameHUD({
                 </div>
               )}
 
+              {telemetry.mission.counterPhaseHint && !isCutscene && (
+                <div className="max-w-[440px] rounded-md border border-violet-400/75 bg-[#120722]/94 px-3.5 py-1.5 text-center font-mono-tabular text-[10px] font-bold tracking-wider text-violet-100 uppercase shadow-lg">
+                  COUNTER · {telemetry.mission.counterPhaseHint}
+                </div>
+              )}
+
+              {telemetry.mission.bossReactionLine && !isCutscene && (
+                <div className="max-w-[520px] rounded-md border border-amber-300/60 bg-slate-950/94 px-4 py-1.5 text-center text-xs font-medium italic text-amber-100 shadow-lg">
+                  {telemetry.mission.bossReactionLine}
+                </div>
+              )}
+
+              {telemetry.mission.genesisDashboardText && (
+                <div className="max-w-[460px] rounded-md border border-sky-400/75 bg-[#05121d]/95 px-4 py-2 text-center shadow-[0_0_24px_rgba(56,189,248,0.28)]">
+                  <div className="font-mono-tabular text-[9px] font-bold tracking-[0.26em] text-sky-300 uppercase">
+                    DASHBOARD // GENESIS
+                  </div>
+                  <div className="mt-0.5 text-xs font-semibold text-sky-50">
+                    {telemetry.mission.genesisDashboardText}
+                  </div>
+                </div>
+              )}
+
+              {telemetry.mission.foreshadowText && (
+                <div className="max-w-[520px] rounded-md border border-cyan-400/60 bg-[#06131c]/95 px-4 py-2 text-center font-mono-tabular text-[11px] font-semibold text-cyan-100 shadow-xl">
+                  {telemetry.mission.foreshadowText}
+                </div>
+              )}
+
+              {telemetry.mission.cryoCarPrompt && !isCutscene && (
+                <div className="max-w-[460px] rounded-md border border-slate-300/55 bg-slate-950/92 px-3.5 py-1.5 text-center font-mono-tabular text-[10px] font-bold tracking-wider text-slate-100 uppercase shadow-lg">
+                  {telemetry.mission.cryoCarPrompt}
+                </div>
+              )}
+
               {telemetry.mission.blinkScarTutorial && (
                 <div className="max-w-[360px] rounded-lg border border-teal-400 bg-[#051218]/96 px-4 py-3 text-center shadow-[0_0_32px_rgba(20,184,166,0.5)]">
                   <div className="font-display text-xs font-extrabold tracking-[0.2em] text-teal-300 uppercase">
@@ -910,7 +1210,7 @@ export function GameHUD({
                     Emily is about to appear here. Dodge, or hit her the moment she arrives.
                   </p>
                   <div className="mt-2 font-mono-tabular text-[10px] text-teal-200/80 uppercase">
-                    Shift: Dodge · Left-Click / Q: Perfect Counter · Press Enter to resume
+                    Shift: Flame Dash · Left Click: Perfect Counter · Enter: Resume
                   </div>
                 </div>
               )}
@@ -992,7 +1292,7 @@ export function GameHUD({
                 <div className="flex items-center gap-2 rounded-lg border border-orange-400 bg-slate-950/95 px-3.5 py-2 text-center text-xs font-bold tracking-wide text-orange-200 shadow-[0_0_28px_rgba(255,107,0,0.5)]">
                   <Flame className="h-4 w-4 shrink-0 text-orange-400" />
                   <span>
-                    REBIRTH UNLOCKED: When your health reaches zero, you rise again. Once per encounter.
+                    REBIRTH UNLOCKED: Fill the Ember gauge through combat &amp; rescues to rise automatically at 0 HP, or hold G to Ignite. Once per encounter.
                   </span>
                 </div>
               )}
@@ -1019,6 +1319,23 @@ export function GameHUD({
               {(telemetry.mission.comingSoonBanner || act2.interludeComingSoon) && (
                 <div className="rounded-lg border border-orange-400/80 bg-slate-950/95 px-4 py-1.5 text-center font-display text-xs font-extrabold tracking-[0.2em] text-orange-200 uppercase shadow-[0_0_24px_rgba(249,115,22,0.42)]">
                   {telemetry.mission.comingSoonBanner ?? 'ACT II MISSION LEADS · COMING SOON'}
+                </div>
+              )}
+
+              {telemetry.mission.districtBanner && !isMissionMode && (
+                <div
+                  className="rounded-lg border bg-[#050b14]/94 px-4 py-1.5 text-center shadow-lg"
+                  style={{ borderColor: `${telemetry.mission.districtBanner.colorHex}cc` }}
+                >
+                  <div
+                    className="font-display text-xs font-extrabold tracking-[0.24em] uppercase"
+                    style={{ color: telemetry.mission.districtBanner.colorHex }}
+                  >
+                    {telemetry.mission.districtBanner.name}
+                  </div>
+                  <div className="font-mono-tabular text-[9px] tracking-[0.2em] text-slate-300 uppercase">
+                    {telemetry.mission.districtBanner.heroName}&apos;s Territory
+                  </div>
                 </div>
               )}
 
@@ -1065,7 +1382,7 @@ export function GameHUD({
                       {act2.activeStreetEvent.title}
                     </span>
                     <span className="shrink-0 font-mono-tabular text-orange-300">
-                      +{act2.activeStreetEvent.rewardEmbers} Embers
+                      +{act2.activeStreetEvent.rewardEmbers} Kindling
                     </span>
                   </div>
                   <div className="mt-0.5 flex items-center justify-between gap-2 text-[10px] text-slate-300">
@@ -1103,7 +1420,7 @@ export function GameHUD({
                       {telemetry.shops.courier.distanceMeters}m away
                     </span>
                     <span className="font-mono-tabular text-emerald-300">
-                      +${telemetry.shops.courier.rewardCredits} · +{telemetry.shops.courier.rewardEmbers}E
+                      +${telemetry.shops.courier.rewardCredits} · +{telemetry.shops.courier.rewardEmbers}K
                     </span>
                   </div>
                 </div>
@@ -1267,9 +1584,9 @@ export function GameHUD({
           )}
 
           {/* Top-Right: Objective + Stat Panel + Compact F3 */}
-          <div className="col-start-2 row-start-1 flex flex-col items-end gap-1.5 justify-self-end md:col-start-3">
-            {isMissionMode && <ObjectiveHUD mission={telemetry.mission} />}
-            {!isCutscene && (
+          <div className="col-start-2 row-start-1 flex flex-col items-end gap-1.5 justify-self-end lg:col-start-3">
+            {isMissionMode && hudPanels.vitals && <ObjectiveHUD mission={telemetry.mission} />}
+            {!isCutscene && hudPanels.vitals && (
               <div className="pointer-events-auto w-[150px] rounded-lg border border-white/15 bg-slate-950/90 px-2.5 py-1.5 shadow-lg sm:w-[204px] sm:px-3 sm:py-2">
               <div className="flex items-baseline justify-between gap-2">
                 <span className="text-[10px] font-medium text-slate-400 sm:text-[11px]">
@@ -1302,13 +1619,23 @@ export function GameHUD({
                     {Math.round(telemetry.health)}/{telemetry.maxHealth}
                   </span>
                 </div>
-                <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-sm bg-slate-800">
+                <div className="mt-0.5 flex h-1.5 w-full overflow-hidden rounded-sm bg-slate-950">
                   <div
-                    className={`h-full origin-left transition-transform duration-150 ${
-                      healthPct <= 30 ? 'bg-rose-500' : 'bg-emerald-500'
+                    className={`h-full overflow-hidden rounded-sm bg-slate-800 transition-all duration-200 ${
+                      telemetry.ember?.burnoutActive ? 'w-3/4 border-r border-red-400/80' : 'w-full'
                     }`}
-                    style={{ transform: `scaleX(${healthPct / 100})` }}
-                  />
+                  >
+                    <div
+                      className={`h-full origin-left transition-transform duration-150 ${
+                        telemetry.ember?.burnoutActive
+                          ? 'bg-orange-600'
+                          : healthPct <= 30
+                            ? 'bg-rose-500'
+                            : 'bg-emerald-500'
+                      }`}
+                      style={{ transform: `scaleX(${healthPct / 100})` }}
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -1399,7 +1726,7 @@ export function GameHUD({
                       onUseMedkit?.();
                       e.currentTarget.blur();
                     }}
-                    title="Use Nano-Medkit (Z)"
+                    title="Use Nano-Medkit (N)"
                     className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono-tabular font-semibold transition-colors ${
                       telemetry.shops.buffs.medkitCharges > 0
                         ? 'border-teal-400/55 bg-teal-500/15 text-teal-200 hover:bg-teal-500/25'
@@ -1408,7 +1735,7 @@ export function GameHUD({
                   >
                     <HeartPulse className="h-2.5 w-2.5 shrink-0" />
                     <span>
-                      Z · {telemetry.shops.buffs.medkitCharges}/
+                      N · {telemetry.shops.buffs.medkitCharges}/
                       {telemetry.shops.buffs.maxMedkitCharges}
                     </span>
                   </button>
@@ -1447,10 +1774,10 @@ export function GameHUD({
 
             {/* Compact F3 Performance Panel directly beneath Top-Right Stat Panel */}
             {showPerfCounter && (
-              <div className="mt-0.5">
+              <div className="mt-0.5 max-w-[240px]">
               <div
                 aria-label="Performance metrics"
-                className="inline-flex flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5 rounded border border-white/12 bg-slate-950/85 px-2 py-0.5 font-mono-tabular text-[10px] text-slate-200 shadow-md whitespace-nowrap"
+                className="inline-flex flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5 rounded border border-white/12 bg-slate-950/85 px-2 py-0.5 font-mono-tabular text-[10px] text-slate-200 shadow-md"
               >
                 <span
                   className={
@@ -1512,6 +1839,22 @@ export function GameHUD({
                     </span>
                   </>
                 )}
+                {telemetry.perf.skywayColliders !== undefined && (
+                  <>
+                    <span className="hidden text-slate-600 sm:inline">·</span>
+                    <span className="hidden text-cyan-300/90 sm:inline">
+                      SKY {telemetry.perf.skywayActiveVehicles ?? 0}v/{telemetry.perf.skywayColliders}c
+                    </span>
+                  </>
+                )}
+                {telemetry.perf.worldColliderCount !== undefined && (
+                  <>
+                    <span className="hidden text-slate-600 sm:inline">·</span>
+                    <span className="hidden text-slate-400 sm:inline">
+                      {telemetry.perf.worldColliderCount}col
+                    </span>
+                  </>
+                )}
                 <span className="text-slate-600">·</span>
                 <span className="text-sky-300 uppercase">
                   {telemetry.perf.resolvedQuality === 'ultra_low'
@@ -1540,34 +1883,224 @@ export function GameHUD({
         </div>
 
         {/* Center Reticle + Context-Only Aim Hints */}
-        {showReticle && (
+        {showReticle && hudPanels.reticle && (
           <div
             aria-hidden="true"
             className="pointer-events-none fixed top-1/2 left-1/2 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center"
           >
-            <div
-              className={`flex h-4 w-4 items-center justify-center rounded-full border ${
-                telemetry.selectedAbility === 'fire'
-                  ? 'border-orange-300/60'
-                  : telemetry.selectedAbility === 'lightning'
-                    ? 'border-sky-300/60'
-                    : telemetry.selectedAbility === 'telekinesis'
-                      ? 'border-cyan-300/65'
-                      : 'border-white/45'
-              }`}
-            >
+            <div className="relative flex h-16 w-16 items-center justify-center">
+              {(() => {
+                const sg = telemetry.sungaze;
+                if (!sg) return null;
+                const shouldShowArc =
+                  sg.heat > 0.5 ||
+                  sg.overheated ||
+                  sg.activeForm !== 'none' ||
+                  sg.burnoutShrunk ||
+                  sg.daybreakCooldownSec > 0.1 ||
+                  sg.showDebugValues;
+                if (!shouldShowArc) return null;
+
+                const r = 21;
+                const circ = 2 * Math.PI * r;
+                // Full arc spans 240 deg (2/3 of circle), Burnout shrinks max arc by 25%
+                const fullSpanFrac = 240 / 360;
+                const capRatio =
+                  sg.baseMaxHeat > 0 ? Math.min(1, sg.maxHeat / sg.baseMaxHeat) : 1;
+                const maxArcLen = circ * fullSpanFrac * capRatio;
+                const heatFrac =
+                  sg.maxHeat > 0 ? Math.max(0, Math.min(1, sg.heat / sg.maxHeat)) : 0;
+                const fillLen = maxArcLen * heatFrac;
+                // Center bottom gap cleanly: start at 150deg; during Burnout shift slightly to stay centered
+                const baseStartDeg = 150 + (1 - capRatio) * 120;
+                const strokeColor = sg.overheated
+                  ? '#ef4444'
+                  : sg.activeForm === 'daybreak' || sg.activeForm === 'charging_daybreak'
+                    ? '#fff3c4'
+                    : heatFrac > 0.78
+                      ? '#f97316'
+                      : '#fb923c';
+
+                const cdR = 26;
+                const cdCirc = 2 * Math.PI * cdR;
+                const cdSpan = cdCirc * (120 / 360);
+                const dbCharge = Math.max(0, Math.min(1, sg.daybreakChargeProgress));
+                const dbCdFrac =
+                  sg.daybreakMaxCooldownSec > 0
+                    ? Math.max(0, Math.min(1, sg.daybreakCooldownSec / sg.daybreakMaxCooldownSec))
+                    : 0;
+
+                return (
+                  <svg
+                    viewBox="0 0 64 64"
+                    className={`pointer-events-none absolute inset-0 h-16 w-16 ${
+                      sg.overheated ? 'animate-pulse' : ''
+                    }`}
+                  >
+                    {/* Heat Track */}
+                    <circle
+                      cx="32"
+                      cy="32"
+                      r={r}
+                      fill="none"
+                      stroke={sg.burnoutShrunk ? 'rgba(239,68,68,0.35)' : 'rgba(255,255,255,0.18)'}
+                      strokeWidth="3"
+                      strokeLinecap="round"
+                      strokeDasharray={`${maxArcLen} ${circ}`}
+                      transform={`rotate(${baseStartDeg} 32 32)`}
+                    />
+                    {/* Heat Fill */}
+                    {(heatFrac > 0.005 || sg.overheated) && (
+                      <circle
+                        cx="32"
+                        cy="32"
+                        r={r}
+                        fill="none"
+                        stroke={strokeColor}
+                        strokeWidth="3"
+                        strokeLinecap="round"
+                        strokeDasharray={`${sg.overheated ? maxArcLen : fillLen} ${circ}`}
+                        transform={`rotate(${baseStartDeg} 32 32)`}
+                      />
+                    )}
+                    {/* Daybreak Charge Outer Top Arc */}
+                    {sg.activeForm === 'charging_daybreak' && dbCharge > 0.01 && (
+                      <circle
+                        cx="32"
+                        cy="32"
+                        r={cdR}
+                        fill="none"
+                        stroke="#fff8dc"
+                        strokeWidth="2.5"
+                        strokeLinecap="round"
+                        strokeDasharray={`${cdSpan * dbCharge} ${cdCirc}`}
+                        transform="rotate(210 32 32)"
+                      />
+                    )}
+                    {/* Daybreak Cooldown Outer Bottom Tick */}
+                    {dbCdFrac > 0.005 && sg.activeForm !== 'charging_daybreak' && (
+                      <circle
+                        cx="32"
+                        cy="32"
+                        r={cdR}
+                        fill="none"
+                        stroke="rgba(253,224,71,0.55)"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeDasharray={`${cdCirc * (72 / 360) * dbCdFrac} ${cdCirc}`}
+                        transform="rotate(54 32 32)"
+                      />
+                    )}
+                  </svg>
+                );
+              })()}
               <div
-                className={`h-1.5 w-1.5 rounded-full ${
-                  telemetry.selectedAbility === 'fire'
-                    ? 'bg-orange-400'
-                    : telemetry.selectedAbility === 'lightning'
-                      ? 'bg-sky-300'
-                      : telemetry.selectedAbility === 'telekinesis'
-                        ? 'bg-cyan-300'
-                        : 'bg-white'
+                className={`flex h-4 w-4 items-center justify-center rounded-full border ${
+                  telemetry.sungaze?.overheated
+                    ? 'border-red-400/90'
+                    : telemetry.sungaze?.activeForm === 'charging_daybreak'
+                      ? 'border-yellow-200/90'
+                      : telemetry.selectedAbility === 'fire'
+                        ? 'border-orange-300/60'
+                        : telemetry.selectedAbility === 'lightning'
+                          ? 'border-sky-300/60'
+                          : telemetry.selectedAbility === 'telekinesis'
+                            ? 'border-cyan-300/65'
+                            : 'border-white/45'
                 }`}
-              />
+              >
+                <div
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    telemetry.sungaze?.overheated
+                      ? 'bg-red-400'
+                      : telemetry.sungaze?.activeForm === 'charging_daybreak'
+                        ? 'bg-yellow-100'
+                        : telemetry.selectedAbility === 'fire'
+                          ? 'bg-orange-400'
+                          : telemetry.selectedAbility === 'lightning'
+                            ? 'bg-sky-300'
+                            : telemetry.selectedAbility === 'telekinesis'
+                              ? 'bg-cyan-300'
+                              : 'bg-white'
+                  }`}
+                />
+              </div>
             </div>
+            {telemetry.sungaze?.beamCutOffActive && (
+              <div className="mt-0.5 rounded border border-amber-400/75 bg-slate-950/92 px-2 py-0.5 font-mono-tabular text-[10px] font-bold tracking-wider text-amber-300 uppercase">
+                BEAM CUT OFF
+              </div>
+            )}
+            {telemetry.sungaze?.overheated && (
+              <div className="mt-0.5 rounded border border-red-500/75 bg-slate-950/92 px-2 py-0.5 font-mono-tabular text-[10px] font-bold tracking-wider text-red-300 uppercase">
+                OVERHEAT {telemetry.sungaze.overheatRemainingSec.toFixed(1)}s
+              </div>
+            )}
+            {telemetry.sungaze?.daybreakBlockedReason && (
+              <div className="mt-0.5 rounded border border-orange-400/70 bg-slate-950/92 px-2 py-0.5 font-mono-tabular text-[10px] font-semibold text-orange-200 uppercase">
+                {telemetry.sungaze.daybreakBlockedReason}
+              </div>
+            )}
+            {telemetry.sungaze?.showDebugValues && (
+              <div className="mt-0.5 rounded border border-cyan-400/50 bg-slate-950/92 px-2 py-0.5 font-mono-tabular text-[9px] text-cyan-200">
+                HEAT {telemetry.sungaze.heat.toFixed(1)}/{telemetry.sungaze.maxHeat.toFixed(0)} · DB{' '}
+                {telemetry.sungaze.daybreakCooldownSec.toFixed(1)}s · {telemetry.sungaze.activeForm}
+              </div>
+            )}
+            {telemetry.mission.showIgnitePrompt && (
+              <div className="mt-2 rounded border border-amber-400 bg-slate-950/95 px-3 py-1 font-display text-xs font-extrabold tracking-[0.22em] text-amber-300 uppercase shadow-lg">
+                HOLD G: IGNITE
+              </div>
+            )}
+            {telemetry.mission.spareSprintTimer && (
+              <div className="mt-3 flex flex-col items-center">
+                <div className="relative flex h-16 w-16 items-center justify-center rounded-full bg-slate-950/88">
+                  <svg className="h-16 w-16 -rotate-90" viewBox="0 0 64 64" aria-hidden="true">
+                    <circle
+                      cx="32"
+                      cy="32"
+                      r="26"
+                      fill="none"
+                      stroke="rgba(255,255,255,0.16)"
+                      strokeWidth="5"
+                    />
+                    <circle
+                      cx="32"
+                      cy="32"
+                      r="26"
+                      fill="none"
+                      stroke="#facc15"
+                      strokeWidth="5"
+                      strokeLinecap="round"
+                      strokeDasharray={163.36}
+                      strokeDashoffset={
+                        163.36 *
+                        (1 -
+                          Math.max(
+                            0,
+                            Math.min(
+                              1,
+                              telemetry.mission.spareSprintTimer.remaining /
+                                Math.max(0.01, telemetry.mission.spareSprintTimer.max),
+                            ),
+                          ))
+                      }
+                    />
+                  </svg>
+                  <span className="absolute font-mono-tabular text-sm font-extrabold text-amber-300">
+                    {telemetry.mission.spareSprintTimer.remaining.toFixed(1)}
+                  </span>
+                </div>
+                <span className="mt-1 rounded bg-slate-950/90 px-2 py-0.5 font-mono-tabular text-[10px] font-bold tracking-widest text-amber-200 uppercase">
+                  RACE TO SOLID GROUND
+                </span>
+              </div>
+            )}
+            {telemetry.mission.bridgeHazardText && (
+              <div className="mt-1.5 rounded border border-amber-400/80 bg-slate-950/92 px-2.5 py-0.5 font-mono-tabular text-[10px] font-bold tracking-wider text-amber-300 uppercase">
+                {telemetry.mission.bridgeHazardText}
+              </div>
+            )}
             {telemetry.telekinesisTarget && (
               <div className="mt-3.5 rounded-md border border-white/15 bg-slate-950/90 px-2.5 py-1 text-[11px] whitespace-nowrap text-slate-100 shadow-lg">
                 <span className="font-semibold text-sky-300">
@@ -1576,7 +2109,7 @@ export function GameHUD({
                 <span className="mx-1.5 text-slate-600">·</span>
                 {telemetry.telekinesisTarget.isHeld ? (
                   <span className="font-medium text-amber-300">
-                    LMB Throw · {isMissionMode ? 'RMB' : 'E'} Drop
+                    LMB Throw · Hold E Pin · RMB Drop
                   </span>
                 ) : (
                   <span
@@ -1586,7 +2119,7 @@ export function GameHUD({
                         : 'font-medium text-rose-400'
                     }
                   >
-                    {isMissionMode ? 'RMB Pick Up' : `E Lift (${telemetry.telekinesisTarget.liftCost})`}
+                    RMB Grab
                   </span>
                 )}
               </div>
@@ -1594,7 +2127,7 @@ export function GameHUD({
             {telemetry.flightFlash && (
               <div className="mt-2.5 rounded-md border border-sky-400/35 bg-slate-950/90 px-2.5 py-1 text-[11px] whitespace-nowrap text-slate-100 shadow-lg">
                 <span className="font-semibold text-amber-300">
-                  {telemetry.selectedAbility === 'flight' ? 'LMB / X' : 'X'}
+                  LMB
                 </span>
                 <span className="mx-1.5 text-slate-600">·</span>
                 <span className="font-medium text-sky-200">
@@ -1612,6 +2145,106 @@ export function GameHUD({
                 ) : (
                   <span className="font-medium text-rose-400">Low Energy</span>
                 )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Heat Sight Cheap Thermal Overlay & Projected Markers */}
+        {telemetry.combat.heatSightActive && !isCutscene && (
+          <div className="pointer-events-none fixed inset-0 z-10 overflow-hidden">
+            <div
+              className="absolute inset-0"
+              style={{
+                background:
+                  'radial-gradient(circle at center, rgba(255,110,20,0.08) 0%, rgba(160,35,0,0.24) 70%, rgba(45,8,0,0.42) 100%)',
+              }}
+            />
+            <div className="absolute top-3 left-1/2 -translate-x-1/2 rounded border border-orange-400/70 bg-black/75 px-3 py-0.5 font-mono-tabular text-[10px] font-bold tracking-[0.2em] text-orange-300 uppercase">
+              HEAT SIGHT ACTIVE · [V] OFF
+            </div>
+            {telemetry.combat.heatSightMarkers?.map((m) => (
+              <div
+                key={m.id}
+                style={{ left: `${m.screenX}%`, top: `${m.screenY}%` }}
+                className="absolute -translate-x-1/2 -translate-y-1/2"
+              >
+                <div
+                  className={`h-4 w-4 rotate-45 border-2 ${
+                    m.kind === 'danger_person'
+                      ? 'border-amber-300 bg-amber-400/35'
+                      : m.kind === 'hidden_enemy'
+                        ? 'border-yellow-300 bg-red-500/40'
+                        : 'border-orange-400 bg-orange-500/30'
+                  }`}
+                />
+                {m.label && (
+                  <div className="mt-1 whitespace-nowrap rounded bg-black/75 px-1 text-[9px] font-bold text-orange-200 uppercase">
+                    {m.label}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Guard Burn Perfect Parry Flash */}
+        {(telemetry.combat.parryFlash ?? 0) > 0.02 && (
+          <div
+            className="pointer-events-none fixed inset-0 z-20 flex items-center justify-center"
+            style={{
+              backgroundColor: `rgba(255, 165, 30, ${(telemetry.combat.parryFlash ?? 0) * 0.22})`,
+            }}
+          >
+            <span className="font-display text-lg font-extrabold tracking-[0.22em] text-amber-200 uppercase drop-shadow-[0_0_16px_rgba(255,140,0,0.95)]">
+              GUARD BURN PARRY
+            </span>
+          </div>
+        )}
+
+        {/* Starting Kit Compact Status Cues (Blaze Fist, Spark Charge, Combo Window, Dive Charge, Held Enemy) */}
+        {!isCutscene && (
+          <div className="pointer-events-none fixed bottom-24 left-1/2 z-20 flex -translate-x-1/2 flex-col items-center gap-1.5">
+            {telemetry.combat.comboWindowActive && (
+              <div className="rounded border border-orange-400 bg-orange-950/90 px-2.5 py-0.5 font-mono-tabular text-[10px] font-bold tracking-wider text-orange-200 uppercase shadow-[0_0_18px_rgba(255,115,0,0.7)]">
+                LMB NOW · HIT {(telemetry.combat.comboCount ?? 3) + 1}/5
+              </div>
+            )}
+            {telemetry.combat.diveCharged && (
+              <div className="rounded border border-amber-400 bg-amber-950/90 px-2.5 py-0.5 font-mono-tabular text-[10px] font-bold tracking-wider text-amber-200 uppercase shadow-[0_0_16px_rgba(255,170,0,0.65)]">
+                DIVE CHARGED · NEXT BLAZE FIST / QUAKE BOOSTED
+              </div>
+            )}
+            {(telemetry.combat.blazeFistCharge ?? 0) > 0.05 && (
+              <div className="w-40 overflow-hidden rounded border border-orange-400/80 bg-black/80 p-0.5">
+                <div className="mb-0.5 text-center font-mono-tabular text-[9px] font-bold text-orange-300 uppercase">
+                  Blaze Fist
+                </div>
+                <div className="h-1.5 w-full rounded bg-slate-800">
+                  <div
+                    className="h-full rounded bg-gradient-to-r from-orange-500 to-amber-300"
+                    style={{ width: `${Math.round((telemetry.combat.blazeFistCharge ?? 0) * 100)}%` }}
+                  />
+                </div>
+              </div>
+            )}
+            {(telemetry.combat.sparkCharge ?? 0) > 0.05 && (
+              <div className="w-36 overflow-hidden rounded border border-amber-400/80 bg-black/80 p-0.5">
+                <div className="mb-0.5 text-center font-mono-tabular text-[9px] font-bold text-amber-300 uppercase">
+                  Spark Burst
+                </div>
+                <div className="h-1.5 w-full rounded bg-slate-800">
+                  <div
+                    className="h-full rounded bg-orange-400"
+                    style={{ width: `${Math.round((telemetry.combat.sparkCharge ?? 0) * 100)}%` }}
+                  />
+                </div>
+              </div>
+            )}
+            {telemetry.combat.grabbedLabel && (
+              <div className="rounded border border-orange-400/75 bg-slate-950/92 px-3 py-1 font-mono-tabular text-[10px] font-bold text-orange-200 uppercase">
+                Holding: {telemetry.combat.grabbedLabel} · LMB Throw
+                {telemetry.combat.isHoldingEnemy ? ' · Hold E Pin' : ''} · RMB Drop
               </div>
             )}
           </div>
@@ -1667,7 +2300,7 @@ export function GameHUD({
           {telemetry.mission.billboardBreakPrompt && (
             <div className="rounded-md border border-orange-400/80 bg-[#070f1d]/94 px-3.5 py-1.5 text-center shadow-[0_0_24px_rgba(255,107,0,0.4)]">
               <div className="font-display text-xs font-extrabold tracking-wider text-orange-300 uppercase">
-                Punch / Attack (LMB or Q) to Break Out!
+                Attack (LMB or hold LMB Blaze Fist) to Break Out!
               </div>
             </div>
           )}
@@ -1724,20 +2357,46 @@ export function GameHUD({
             </div>
           )}
 
+          {!isCutscene && telemetry.ember && hudPanels.bottomBars && (
+            <EmberGaugeHUD ember={telemetry.ember} />
+          )}
+
+          {telemetry.ember && (
+            <LoadoutQuickWheel
+              open={telemetry.ember.quickWheelOpen}
+              selectedSlot={telemetry.ember.quickWheelSelectedSlot}
+              slots={telemetry.heroPowers}
+              allPowers={telemetry.allHeroPowers ?? telemetry.heroPowers}
+              onSelectSlot={() => {}}
+              onAssignPower={(slotIdx, powerId) => onAssignLoadoutSlot?.(slotIdx, powerId)}
+            />
+          )}
+
           {!isCutscene &&
             !showTouchControls &&
             (telemetry.mission.mode === 'open_world' ||
-              telemetry.mission.mode === 'mission3_part_b') &&
-            telemetry.heroPowers.length > 0 && (
+              telemetry.mission.mode === 'training_yard' ||
+              telemetry.mission.mode === 'hales_hideout' ||
+              telemetry.mission.mode === 'mission3_part_b' ||
+              telemetry.mission.mode === 'mission4_part_a' ||
+              telemetry.mission.mode === 'mission4_part_b' ||
+              telemetry.mission.mode === 'mission5_part_a' ||
+              telemetry.mission.mode === 'mission5_part_b' ||
+              telemetry.mission.mode === 'mission6_part_a' ||
+              telemetry.mission.mode === 'mission6_part_b') &&
+            telemetry.heroPowers.length > 0 &&
+            hudPanels.bottomBars && (
               <HeroPowerBar
                 powers={telemetry.heroPowers}
                 onTriggerSlot={(slot) => onTriggerHeroPower?.(slot)}
+                onTriggerCallIn={(slot) => onTriggerHeroCallIn?.(slot)}
               />
             )}
 
           {!isCutscene && !showTouchControls && (
             <div className="relative flex w-full flex-col items-center gap-1.5 lg:block">
             {/* Slim Ability Selection Bar */}
+            {hudPanels.bottomBars && (
             <div className="pointer-events-auto mx-auto grid w-full max-w-[440px] grid-cols-4 gap-1 sm:flex sm:w-fit sm:max-w-full sm:items-stretch sm:justify-center sm:gap-1.5">
               {telemetry.abilities.map((ability) => {
                 const isLocked = Boolean(ability.isLocked);
@@ -1839,6 +2498,7 @@ export function GameHUD({
                 );
               })}
             </div>
+            )}
 
             {/* Small "? Controls" Button (P key) */}
             <button
@@ -1861,6 +2521,7 @@ export function GameHUD({
           )}
         </div>
       </div>
+      )}
 
       {/* Grouped Controls & Graphics Popup Modal (H) */}
       {controlsExpanded && (
@@ -1881,7 +2542,7 @@ export function GameHUD({
                   Controls & Settings
                 </h2>
                 <p className="text-xs text-slate-400">
-                  Press P or Esc to return to gameplay · H hides/shows Mobile UI
+                  Press P or Esc to return · U hides/shows ALL UI · H hides/shows Mobile UI
                 </p>
               </div>
               <button
@@ -1893,6 +2554,54 @@ export function GameHUD({
                 <X className="h-4 w-4" />
               </button>
             </div>
+
+            {/* UI Visibility Controls */}
+            <section className="mt-3 rounded-lg border border-sky-400/25 bg-slate-900/75 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold tracking-wider text-sky-300 uppercase">
+                  HUD & UI Visibility
+                </h3>
+                {onToggleHudHidden && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onToggleControls();
+                      onToggleHudHidden();
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded border border-sky-400/45 bg-sky-500/20 px-2 py-1 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/30"
+                  >
+                    <EyeOff className="h-3 w-3" />
+                    <span>{hudHidden ? 'Show All UI (U)' : 'Hide All UI (U)'}</span>
+                  </button>
+                )}
+              </div>
+              <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                {(
+                  [
+                    ['playerCard', 'Player Card'],
+                    ['minimap', 'Minimap'],
+                    ['alerts', 'Events & 911'],
+                    ['vitals', 'Vitals & Stats'],
+                    ['bottomBars', 'Ability Bars'],
+                    ['reticle', 'Crosshair'],
+                  ] as const
+                ).map(([k, label]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => toggleHudPanel(k)}
+                    className={`rounded border px-2 py-1 text-left text-[11px] font-medium transition-colors ${
+                      hudPanels[k]
+                        ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
+                        : 'border-white/10 bg-slate-950 text-slate-400'
+                    }`}
+                  >
+                    {hudPanels[k] ? 'Shown: ' : 'Hidden: '}
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </section>
 
             {/* Grouped Keybinds: Movement, Abilities, Vehicles, Interaction */}
             <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -2610,6 +3319,704 @@ export function GameHUD({
           </div>
         </div>
       )}
+
+      {/* Non-blocking one-time tutorial prompt card */}
+      {telemetry.mission.activeTutorialPrompt &&
+        !telemetry.mission.activeDialogueChoice && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="pointer-events-none fixed bottom-28 left-1/2 z-30 w-full max-w-md -translate-x-1/2 px-4"
+          >
+            <div className="rounded-xl border border-amber-400/65 bg-[#060d18]/94 px-4 py-2.5 shadow-2xl">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-display text-xs font-bold tracking-[0.16em] text-amber-300 uppercase">
+                  {telemetry.mission.activeTutorialPrompt.title}
+                </span>
+                <span className="rounded border border-amber-300/45 bg-amber-500/20 px-2 py-0.5 font-mono-tabular text-[11px] font-bold text-amber-100">
+                  {telemetry.mission.activeTutorialPrompt.keyHint}
+                </span>
+              </div>
+              <p className="mt-1 text-xs leading-snug text-slate-200">
+                {telemetry.mission.activeTutorialPrompt.detail}
+              </p>
+            </div>
+          </div>
+        )}
+
+      {/* Compact Training Ground Readout (only inside THE NEST Training Ground) */}
+      {!hudHidden &&
+        telemetry.mission.mode === 'hales_hideout' &&
+        telemetry.act2.nest?.activeSpace === 'Training Ground' && (
+          <div className="pointer-events-none fixed bottom-24 right-4 z-20 w-52 rounded-lg border border-orange-400/40 bg-[#080f18]/92 px-3 py-2 text-xs text-slate-100 shadow-lg">
+            <div className="flex items-center justify-between text-[10px] font-bold tracking-wider text-orange-300 uppercase">
+              <span>Training Ground</span>
+              <span className="font-mono-tabular text-amber-200">
+                {telemetry.act2.nest.training.dps} DPS
+              </span>
+            </div>
+            <div className="mt-1.5 flex items-center justify-between font-mono-tabular text-[11px]">
+              <span>Combo {telemetry.act2.nest.training.comboCount}/5</span>
+              <span>Parry {telemetry.act2.nest.training.parryCount}</span>
+            </div>
+            <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+              <div
+                className="h-full bg-orange-400 transition-[width] duration-75"
+                style={{ width: `${Math.round(telemetry.act2.nest.training.comboWindowRatio * 100)}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+      {/* Three-Tone PHONIX Dialogue Choice Overlay (or neutral white Confession choice) */}
+      {telemetry.mission.activeDialogueChoice && onSelectDialogueTone && (
+        <DialogueChoiceOverlay
+          choice={telemetry.mission.activeDialogueChoice}
+          onSelectTone={onSelectDialogueTone}
+          onSelectNeutral={onSelectConfessionChoice}
+        />
+      )}
+
+      {/* Interlude: Confession Coming Soon card (triggered on next entry to THE NEST with 4/4 Vault fragments) */}
+      {telemetry.mission.confessionComingSoon && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confession Coming Soon"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+        >
+          <div className="w-full max-w-md rounded-xl border border-amber-400/70 bg-[#070d19]/96 p-6 text-center text-slate-100 shadow-2xl">
+            <div className="font-mono-tabular text-[10px] font-bold tracking-[0.26em] text-amber-400 uppercase">
+              All 4 Vault Key Fragments Assembled
+            </div>
+            <h2 className="mt-2 font-display text-2xl font-extrabold tracking-wider text-white uppercase">
+              Confession
+            </h2>
+            <div className="mt-1 inline-block rounded border border-amber-400/45 bg-amber-500/15 px-3 py-0.5 font-mono-tabular text-xs font-bold tracking-[0.2em] text-amber-200 uppercase">
+              Coming Soon
+            </div>
+            <p className="mt-3 text-sm leading-relaxed text-slate-300">
+              All four fragments sit on Hale&apos;s table inside THE NEST. The route to Sublevel -30 is unlocked beneath KILLA Tower.
+            </p>
+            <button
+              type="button"
+              onClick={() => onDismissConfessionComingSoon?.()}
+              className="mt-5 w-full rounded-lg bg-amber-500 px-4 py-2.5 font-display text-xs font-bold tracking-wider text-slate-950 uppercase transition-colors hover:bg-amber-400"
+            >
+              Continue
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Mission 7: THE VAULT Coming Soon card */}
+      {telemetry.mission.vaultComingSoon && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="The Vault Coming Soon"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+        >
+          <div className="w-full max-w-md rounded-xl border border-rose-500/75 bg-[#0a070f]/96 p-6 text-center text-slate-100 shadow-2xl">
+            <div className="font-mono-tabular text-[10px] font-bold tracking-[0.26em] text-rose-400 uppercase">
+              KILLA Tower · Sublevel -30
+            </div>
+            <h2 className="mt-2 font-display text-2xl font-extrabold tracking-wider text-white uppercase">
+              THE VAULT
+            </h2>
+            <div className="mt-1 inline-block rounded border border-rose-400/50 bg-rose-500/15 px-3 py-0.5 font-mono-tabular text-xs font-bold tracking-[0.2em] text-rose-200 uppercase">
+              Coming Soon
+            </div>
+            <p className="mt-3 text-sm leading-relaxed text-slate-300">
+              The four key fragments decode the elevator beneath KILLA Tower. Mission 7 arrives in the next chapter.
+            </p>
+            <button
+              type="button"
+              onClick={() => onDismissVaultComingSoon?.()}
+              className="mt-5 w-full rounded-lg bg-rose-600 px-4 py-2.5 font-display text-xs font-bold tracking-wider text-white uppercase transition-colors hover:bg-rose-500"
+            >
+              Return to City
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Mission 7 Parts A & B: THE VAULT Minimal Diegetic Overlays */}
+      {!hudHidden && telemetry.mission.mode === 'mission7_part_a' && telemetry.mission.vault && (() => {
+        const v = telemetry.mission.vault;
+        const hideForCard =
+          v.showSublevel20Card ||
+          Boolean(v.showSublevel20IntroCard) ||
+          Boolean(v.showSublevel30Card) ||
+          v.showToBeContinued ||
+          Boolean(v.showPartBTbc) ||
+          Boolean(v.touchCutsceneActive) ||
+          Boolean(v.ascentActive);
+        const rosaStatusLabel =
+          v.rosaStatus === 'calmed'
+            ? 'Calmed'
+            : v.rosaStatus === 'following'
+              ? 'Following'
+              : v.rosaStatus === 'at_lift'
+                ? 'Safe at Lift'
+                : v.rosaStatus === 'knocked_out'
+                  ? 'Resting'
+                  : v.rosaCalmed
+                    ? 'Calmed'
+                    : v.rosaHurt
+                      ? 'Startled'
+                      : 'Left Waiting';
+        return (
+          <>
+            {/* Top-left compact Sublevel & Flashlight badge */}
+            {!hideForCard && !v.finalLogPlaying && (
+              <div className="pointer-events-none fixed left-4 top-20 z-20 flex flex-col gap-1.5">
+                <div className="rounded-lg border border-rose-500/35 bg-[#09070d]/92 px-3 py-1.5 text-xs text-slate-100 shadow-lg">
+                  <div className="flex items-center gap-2 font-mono-tabular text-[11px] font-bold tracking-wider text-rose-300 uppercase">
+                    <span>SUBLEVEL {v.sublevel}</span>
+                    <span className="text-slate-500">·</span>
+                    <span className="text-slate-200">{v.sublevelTitle}</span>
+                  </div>
+                  <div className="mt-1 flex items-center gap-2.5 text-[10px] text-slate-400">
+                    <span className={v.flashlightOn ? 'text-amber-300' : 'text-slate-500'}>
+                      [L] Light {v.flashlightOn ? 'ON' : 'OFF'}
+                    </span>
+                    <span className={v.flightAllowed ? 'text-emerald-300' : 'text-slate-500'}>
+                      {v.flightAllowed ? 'Flight Open' : 'Low Ceiling'}
+                    </span>
+                    <span className="font-mono-tabular text-rose-200">
+                      Logs {v.logsFound}/{v.logsTotal}
+                    </span>
+                  </div>
+                </div>
+
+                {v.partBActive && v.sublevel === -26 && typeof v.archivePylonsTotal === 'number' && (
+                  <div className="w-fit rounded border border-sky-400/40 bg-[#071018]/92 px-2.5 py-0.5 font-mono-tabular text-[10px] font-bold tracking-wider text-sky-200 uppercase">
+                    Pylons {v.archivePylonsLit ?? 0}/{v.archivePylonsTotal}
+                  </div>
+                )}
+
+                {(v.commsStaticLevel > 0.08 || v.commsDead) && (
+                  <div className="w-fit rounded border border-amber-400/35 bg-[#120c08]/90 px-2.5 py-0.5 font-mono-tabular text-[10px] font-bold tracking-wider text-amber-300 uppercase">
+                    {v.commsDead
+                      ? 'COMMS SIGNAL LOST'
+                      : `COMMS STATIC ${Math.round(v.commsStaticLevel * 100)}%`}
+                  </div>
+                )}
+
+                {v.hazardActive && (
+                  <div className="w-fit rounded border border-sky-400/50 bg-sky-950/90 px-2.5 py-0.5 font-mono-tabular text-[10px] font-bold tracking-wider text-sky-200 uppercase">
+                    Electrified Water — Jump or Wait
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Low ceiling warning toast */}
+            {v.lowCeilingToast && !hideForCard && (
+              <div className="pointer-events-none fixed left-1/2 top-24 z-30 -translate-x-1/2 rounded-lg border border-amber-400/50 bg-[#120d08]/95 px-4 py-1.5 font-mono-tabular text-xs font-semibold text-amber-200 shadow-lg">
+                {v.lowCeilingToast}
+              </div>
+            )}
+
+            {/* Rosa status toast */}
+            {v.rosaToast && !hideForCard && (
+              <div className="pointer-events-none fixed left-1/2 top-24 z-30 max-w-md -translate-x-1/2 rounded-lg border border-amber-200/45 bg-[#110e0a]/95 px-4 py-2 text-center text-xs font-medium text-amber-100 shadow-lg">
+                {v.rosaToast}
+              </div>
+            )}
+
+            {/* Foreshadowing caption banner */}
+            {v.foreShadowBanner && !hideForCard && !v.finalLogPlaying && (
+              <div className="pointer-events-none fixed left-1/2 top-36 z-30 max-w-lg -translate-x-1/2 rounded-lg border border-rose-400/40 bg-[#0b0710]/94 px-4 py-2 text-center text-xs leading-snug text-rose-100 shadow-xl">
+                {v.foreShadowBanner}
+              </div>
+            )}
+
+            {/* Active Sealed-Pod Note Card */}
+            {v.activePodNote && !hideForCard && !v.finalLogPlaying && (
+              <div className="pointer-events-none fixed right-4 top-24 z-30 w-[min(90vw,20rem)] rounded-lg border border-slate-500/45 bg-[#090b10]/95 p-3.5 text-left text-slate-100 shadow-2xl">
+                <div className="flex items-center justify-between gap-2 font-mono-tabular text-[10px] font-bold tracking-wider uppercase">
+                  <span className="text-rose-300">Pod {v.activePodNote.subjectCode}</span>
+                  <span
+                    className={
+                      v.activePodNote.status === 'sealed'
+                        ? 'text-amber-300'
+                        : v.activePodNote.status === 'cracked'
+                          ? 'text-rose-300'
+                          : 'text-slate-400'
+                    }
+                  >
+                    {v.activePodNote.status}
+                  </span>
+                </div>
+                <p className="mt-1.5 text-xs leading-relaxed text-slate-200">
+                  {v.activePodNote.note}
+                </p>
+              </div>
+            )}
+
+            {/* Subtle Noise Meter (appears when moving noisily or debug forced) */}
+            {v.showNoiseMeter && !hideForCard && !v.finalLogPlaying && (
+              <div className="pointer-events-none fixed bottom-24 left-1/2 z-20 w-52 -translate-x-1/2 rounded-md border border-white/15 bg-[#080a10]/90 px-3 py-1.5">
+                <div className="flex items-center justify-between font-mono-tabular text-[10px] text-slate-300 uppercase">
+                  <span>Noise</span>
+                  <span className={v.noiseLevel > 55 ? 'text-rose-300' : v.noiseLevel > 25 ? 'text-amber-300' : 'text-emerald-300'}>
+                    {v.noiseLevel}%
+                  </span>
+                </div>
+                <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                  <div
+                    className={`h-full transition-[width] duration-75 ${
+                      v.noiseLevel > 55 ? 'bg-rose-400' : v.noiseLevel > 25 ? 'bg-amber-400' : 'bg-emerald-400'
+                    }`}
+                    style={{ width: `${Math.min(100, Math.max(0, v.noiseLevel))}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Rosa crouch-quietly calming progress */}
+            {(v.rosaCrouchCalmProgress ?? 0) > 0 && !hideForCard && (
+              <div className="pointer-events-none fixed bottom-36 left-1/2 z-30 w-60 -translate-x-1/2 rounded-lg border border-amber-200/45 bg-[#12100a]/94 px-3 py-2 text-center shadow-lg">
+                <div className="text-[11px] font-semibold text-amber-100">Sitting quietly with Rosa...</div>
+                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                  <div
+                    className="h-full bg-amber-300 transition-[width] duration-75"
+                    style={{ width: `${Math.round((v.rosaCrouchCalmProgress ?? 0) * 100)}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Slow Hold-E Soothe Progress */}
+            {v.sootheProgress > 0 && v.sootheTargetLabel && !hideForCard && (
+              <div className="pointer-events-none fixed bottom-36 left-1/2 z-30 w-56 -translate-x-1/2 rounded-lg border border-emerald-400/50 bg-[#07120e]/94 px-3 py-2 text-center shadow-lg">
+                <div className="text-[11px] font-semibold text-emerald-200">{v.sootheTargetLabel}</div>
+                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                  <div
+                    className="h-full bg-emerald-400 transition-[width] duration-75"
+                    style={{ width: `${Math.round(v.sootheProgress * 100)}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* GENESIS Audio Log Subtitle */}
+            {v.activeLogSubtitle && !hideForCard && !v.finalLogPlaying && (
+              <div className="pointer-events-none fixed bottom-36 left-1/2 z-30 w-[min(92vw,38rem)] -translate-x-1/2 rounded-xl border border-rose-400/45 bg-[#09060d]/95 px-5 py-3 text-center shadow-2xl">
+                <div className="font-mono-tabular text-[10px] font-bold tracking-[0.2em] text-rose-300 uppercase">
+                  {v.activeLogSubtitle.speaker} · {v.activeLogSubtitle.code}
+                </div>
+                <p className="mt-1 text-sm leading-relaxed text-slate-100">
+                  &ldquo;{v.activeLogSubtitle.text}&rdquo;
+                </p>
+              </div>
+            )}
+
+            {/* Final Log (#12) Cutscene Framing & Subtitles */}
+            {v.finalLogPlaying && (
+              <div className="pointer-events-none fixed inset-0 z-40 flex flex-col justify-between">
+                <div className="h-16 w-full bg-black/92" />
+                <div className="flex min-h-24 w-full items-center justify-center bg-black/94 px-4 py-4">
+                  {v.finalLogLine && (
+                    <div className="w-[min(92vw,42rem)] text-center">
+                      <div
+                        className={`font-mono-tabular text-[10px] font-bold tracking-[0.22em] uppercase ${
+                          v.finalLogLine.speaker === 'PHONIX' ? 'text-orange-300' : 'text-sky-200'
+                        }`}
+                      >
+                        {v.finalLogLine.speaker}
+                        {v.finalLogLine.code ? ` · ${v.finalLogLine.code}` : ''}
+                      </div>
+                      <p className="mt-1.5 text-sm leading-relaxed text-slate-100 sm:text-base">
+                        &ldquo;{v.finalLogLine.text}&rdquo;
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Sublevel -20 Blackout Card (Part A ending / Part B entry) */}
+            {(v.showSublevel20Card || v.showSublevel20IntroCard) && (
+              <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black text-center">
+                <div className="font-mono-tabular text-xs font-bold tracking-[0.35em] text-rose-400 uppercase">
+                  {v.showSublevel20IntroCard
+                    ? VAULT_PART_B_CARD_SUB20.eyebrow
+                    : 'KILLA Tower · Sealed Sector'}
+                </div>
+                <h2 className="mt-3 font-display text-4xl font-extrabold tracking-[0.18em] text-white uppercase sm:text-5xl">
+                  {v.showSublevel20IntroCard ? VAULT_PART_B_CARD_SUB20.title : 'SUBLEVEL -20'}
+                </h2>
+              </div>
+            )}
+
+            {/* Sublevel -30 Blackout Card */}
+            {v.showSublevel30Card && (
+              <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black text-center">
+                <div className="font-mono-tabular text-xs font-bold tracking-[0.35em] text-rose-400 uppercase">
+                  {VAULT_PART_B_CARD_SUB30.eyebrow}
+                </div>
+                <h2 className="mt-3 font-display text-4xl font-extrabold tracking-[0.18em] text-white uppercase sm:text-5xl">
+                  {VAULT_PART_B_CARD_SUB30.title}
+                </h2>
+              </div>
+            )}
+
+            {/* Mission 7 Part A End Summary */}
+            {v.showToBeContinued && !v.showPartBTbc && (
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="Mission 7 Part A Complete"
+                className="fixed inset-0 z-50 flex items-center justify-center bg-black/92 p-4"
+              >
+                <div className="w-full max-w-md rounded-xl border border-rose-500/60 bg-[#09070e] p-6 text-center text-slate-100 shadow-2xl">
+                  <div className="font-mono-tabular text-[10px] font-bold tracking-[0.28em] text-rose-400 uppercase">
+                    Mission 7 · Part A — THE VAULT
+                  </div>
+                  <h2 className="mt-2 font-display text-3xl font-extrabold tracking-wider text-white uppercase">
+                    TO BE CONTINUED
+                  </h2>
+                  <div className="mt-5 grid grid-cols-2 gap-2.5 text-left text-xs">
+                    <div className="rounded-lg border border-white/10 bg-slate-950/90 p-3">
+                      <div className="text-[10px] text-slate-400 uppercase">Discards Calmed</div>
+                      <div className="mt-0.5 font-mono-tabular text-lg font-bold text-emerald-300">
+                        {v.discardsCalmed}
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-white/10 bg-slate-950/90 p-3">
+                      <div className="text-[10px] text-slate-400 uppercase">Discards Knocked Out</div>
+                      <div className="mt-0.5 font-mono-tabular text-lg font-bold text-amber-300">
+                        {v.discardsKnockedOut}
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-white/10 bg-slate-950/90 p-3">
+                      <div className="text-[10px] text-slate-400 uppercase">GENESIS Logs</div>
+                      <div className="mt-0.5 font-mono-tabular text-lg font-bold text-rose-300">
+                        {v.logsFound} / {v.logsTotal}
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-white/10 bg-slate-950/90 p-3">
+                      <div className="text-[10px] text-slate-400 uppercase">Lethality</div>
+                      <div className="mt-0.5 font-mono-tabular text-lg font-bold text-white">
+                        No kills
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onExitVault?.()}
+                    className="mt-6 w-full rounded-lg bg-rose-600 px-4 py-2.5 font-display text-xs font-bold tracking-wider text-white uppercase transition-colors hover:bg-rose-500"
+                  >
+                    Return to Meridian City
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Mission 7 Part B End Summary */}
+            {v.showPartBTbc && (
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="Mission 7 Part B Complete"
+                className="fixed inset-0 z-50 flex items-center justify-center bg-black/94 p-4"
+              >
+                <div className="w-full max-w-md rounded-xl border border-rose-500/60 bg-[#09070e] p-6 text-center text-slate-100 shadow-2xl">
+                  <div className="font-mono-tabular text-[10px] font-bold tracking-[0.28em] text-rose-400 uppercase">
+                    Mission 7 · Part B — {VAULT_PART_B_TBC_SUBTITLE}
+                  </div>
+                  <h2 className="mt-2 font-display text-3xl font-extrabold tracking-wider text-white uppercase">
+                    {VAULT_PART_B_TBC_TITLE}
+                  </h2>
+                  <div className="mt-5 grid grid-cols-2 gap-2.5 text-left text-xs">
+                    <div className="rounded-lg border border-white/10 bg-slate-950/90 p-3">
+                      <div className="text-[10px] text-slate-400 uppercase">Discards Calmed</div>
+                      <div className="mt-0.5 font-mono-tabular text-lg font-bold text-emerald-300">
+                        {v.discardsCalmed}
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-white/10 bg-slate-950/90 p-3">
+                      <div className="text-[10px] text-slate-400 uppercase">Discards Knocked Out</div>
+                      <div className="mt-0.5 font-mono-tabular text-lg font-bold text-amber-300">
+                        {v.discardsKnockedOut}
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-white/10 bg-slate-950/90 p-3">
+                      <div className="text-[10px] text-slate-400 uppercase">Rosa (D-03)</div>
+                      <div className="mt-0.5 font-mono-tabular text-base font-bold text-amber-200">
+                        {rosaStatusLabel}
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-white/10 bg-slate-950/90 p-3">
+                      <div className="text-[10px] text-slate-400 uppercase">GENESIS Logs</div>
+                      <div className="mt-0.5 font-mono-tabular text-lg font-bold text-rose-300">
+                        {v.logsFound} / {v.logsTotal}
+                      </div>
+                    </div>
+                    <div className="col-span-2 rounded-lg border border-white/10 bg-slate-950/90 px-3 py-2 text-center">
+                      <span className="text-[10px] text-slate-400 uppercase">Lethality: </span>
+                      <span className="font-mono-tabular text-sm font-bold text-white">No kills</span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onExitVault?.()}
+                    className="mt-6 w-full rounded-lg bg-rose-600 px-4 py-2.5 font-display text-xs font-bold tracking-wider text-white uppercase transition-colors hover:bg-rose-500"
+                  >
+                    Return to Meridian City
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Mission 7 Part C: Hollow AGITATION Bar & Hints */}
+            {v.hollowVisible && !v.touchCutsceneActive && !v.ascentActive && (() => {
+              const ag = Math.max(0, v.hollowAgitation ?? 0);
+              const agMax = Math.max(1, v.hollowAgitationMax ?? 100);
+              const pct = Math.min(100, (ag / agMax) * 100);
+              const calmRatio = 1 - pct / 100;
+              const barColor =
+                calmRatio > 0.66
+                  ? '#fb923c'
+                  : calmRatio > 0.33
+                    ? '#f97316'
+                    : '#ef4444';
+              const phaseLabel =
+                v.hollowPhase === 'phase3'
+                  ? 'Phase 3 · The Reach'
+                  : v.hollowPhase === 'phase2'
+                    ? 'Phase 2 · Restraints'
+                    : 'Phase 1 · Agitated';
+              return (
+                <div className="pointer-events-none fixed inset-x-0 top-14 z-30 flex flex-col items-center gap-2 px-4">
+                  <div className="w-full max-w-md rounded-lg border border-orange-400/35 bg-[#0b070c]/92 px-3.5 py-2 shadow-xl">
+                    <div className="flex items-center justify-between text-[10px] font-bold tracking-[0.2em] uppercase">
+                      <span className="font-display text-orange-100">{HOLLOW_BOSS_LABEL}</span>
+                      <span className="font-mono-tabular text-orange-300/90">
+                        {phaseLabel} · Agitation {Math.round(ag)}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-900">
+                      <div
+                        className="h-full transition-all duration-150"
+                        style={{ width: `${pct}%`, backgroundColor: barColor }}
+                      />
+                    </div>
+                    {v.hollowPlateStates && (
+                      <div className="mt-1.5 flex items-center justify-center gap-2 text-[9px] font-mono-tabular uppercase">
+                        {(['shoulder', 'back', 'arm'] as const).map((plate) => {
+                          const broken = Boolean(v.hollowPlateStates?.[plate]);
+                          return (
+                            <span
+                              key={plate}
+                              className={`rounded border px-1.5 py-0.5 ${
+                                broken
+                                  ? 'border-amber-300/50 bg-amber-500/20 text-amber-200'
+                                  : 'border-white/15 bg-black/50 text-slate-400'
+                              }`}
+                            >
+                              {plate}: {broken ? 'OPEN' : 'SEALED'}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                  {v.hollowHintToast && (
+                    <div className="rounded-md border border-amber-300/40 bg-[#120b09]/92 px-3 py-1.5 text-xs font-medium text-amber-100 shadow-lg">
+                      {v.hollowHintToast}
+                    </div>
+                  )}
+                  {v.hollowPrompt && (
+                    <div className="rounded-md border border-orange-300/50 bg-[#180d07]/95 px-3.5 py-1.5 font-display text-xs font-bold tracking-wider text-orange-100 uppercase shadow-lg">
+                      {v.hollowPrompt}
+                    </div>
+                  )}
+                  {typeof v.hollowHoldProgress === 'number' && v.hollowHoldProgress > 0 && (
+                    <div className="w-64 rounded-md border border-amber-300/50 bg-[#120b07]/95 px-3 py-2 shadow-xl">
+                      <div className="text-center font-mono-tabular text-[10px] font-bold tracking-wider text-amber-200 uppercase">
+                        Reaching Him · {Math.round(v.hollowHoldProgress * 100)}%
+                      </div>
+                      <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-900">
+                        <div
+                          className="h-full bg-amber-300 transition-all duration-75"
+                          style={{ width: `${Math.min(100, v.hollowHoldProgress * 100)}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            {/* Mission 7 Part C: Hollow Calmed Badge */}
+            {v.hollowCalmed && v.partCActive && !v.touchCutsceneActive && !v.ascentActive && (
+              <div className="pointer-events-none fixed left-4 top-20 z-30 rounded border border-amber-300/45 bg-[#160f08]/90 px-2.5 py-1 font-mono-tabular text-[10px] font-bold tracking-[0.2em] text-amber-200 uppercase shadow-lg">
+                {HOLLOW_CALMED_BADGE}
+              </div>
+            )}
+
+            {/* Mission 7 Part C: The Touch (Warm Amber Letterbox Memory Reveal) */}
+            {v.touchCutsceneActive && (
+              <div
+                role="dialog"
+                aria-label="The Touch Memory Reveal"
+                className="pointer-events-none fixed inset-0 z-40 flex flex-col justify-between"
+              >
+                <div className="h-[11vh] w-full bg-black/95" />
+                <div className="flex flex-1 flex-col items-center justify-end px-6 pb-6">
+                  {v.touchMemoryTitle && !v.touchSubtitle && (
+                    <div className="max-w-xl rounded-lg border border-amber-300/40 bg-[#160d06]/90 px-5 py-3 text-center shadow-2xl">
+                      <div className="font-mono-tabular text-[10px] font-bold tracking-[0.26em] text-amber-300 uppercase">
+                        Memory {(v.touchMemoryIndex ?? 0) + 1} / 6 · {v.touchMemoryTitle}
+                      </div>
+                      {v.touchMemoryCaption && (
+                        <p className="mt-1 text-sm text-amber-50">{v.touchMemoryCaption}</p>
+                      )}
+                    </div>
+                  )}
+                  {v.touchSubtitle && (
+                    <div className="max-w-xl rounded-lg border border-amber-300/45 bg-[#120b05]/92 px-5 py-3 text-center shadow-2xl">
+                      <div className="font-mono-tabular text-[10px] font-bold tracking-[0.24em] text-amber-300 uppercase">
+                        {v.touchSubtitle.speaker}
+                      </div>
+                      <p className="mt-1 font-display text-lg font-semibold text-amber-50">
+                        &ldquo;{v.touchSubtitle.text}&rdquo;
+                      </p>
+                    </div>
+                  )}
+                </div>
+                <div className="h-[11vh] w-full bg-black/95" />
+              </div>
+            )}
+
+            {/* Mission 7 Part C: Ascent Shaft Quiet Progress */}
+            {v.ascentActive && (
+              <div className="pointer-events-none fixed inset-x-0 bottom-8 z-30 flex flex-col items-center px-4">
+                <div className="w-full max-w-sm rounded-lg border border-amber-200/30 bg-[#0b0a0f]/88 px-4 py-2.5 text-center shadow-xl">
+                  <div className="font-mono-tabular text-[10px] font-bold tracking-[0.25em] text-amber-200/90 uppercase">
+                    Ascent Shaft · Sublevel {Math.round(-30 + 30 * (v.ascentProgress ?? 0))}
+                  </div>
+                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-900">
+                    <div
+                      className="h-full bg-amber-300 transition-all duration-150"
+                      style={{ width: `${Math.min(100, Math.max(0, (v.ascentProgress ?? 0) * 100))}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+          </>
+        );
+      })()}
+
+      {/* Mission 7 Rooftop Ending: Complete Summary -> MISSION 8: GRAVITY -> TO BE CONTINUED */}
+      {telemetry.mission.mission7RooftopEnding?.active && (() => {
+        const re = telemetry.mission.mission7RooftopEnding;
+        const s = re.summary;
+        const mins = Math.floor((s?.elapsedSeconds ?? 0) / 60);
+        const secs = Math.floor((s?.elapsedSeconds ?? 0) % 60);
+        if (re.stage === 'mark') return null;
+        if (re.stage === 'summary' && s) {
+          return (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Mission 7 Complete"
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-4"
+            >
+              <div className="w-full max-w-md rounded-xl border border-amber-300/50 bg-[#0a080d] p-6 text-center text-slate-100 shadow-2xl">
+                <div className="font-mono-tabular text-[10px] font-bold tracking-[0.28em] text-amber-300 uppercase">
+                  Campus Annex Roof
+                </div>
+                <h2 className="mt-2 font-display text-2xl font-extrabold tracking-wider text-white uppercase">
+                  {MISSION_7_COMPLETE_TITLE}
+                </h2>
+                <div className="mt-5 grid grid-cols-2 gap-2.5 text-left text-xs">
+                  <div className="rounded-lg border border-white/10 bg-slate-950/90 p-3">
+                    <div className="text-[10px] text-slate-400 uppercase">Time</div>
+                    <div className="mt-0.5 font-mono-tabular text-lg font-bold text-slate-100">
+                      {mins}:{secs.toString().padStart(2, '0')}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-slate-950/90 p-3">
+                    <div className="text-[10px] text-slate-400 uppercase">GENESIS Logs</div>
+                    <div className="mt-0.5 font-mono-tabular text-lg font-bold text-amber-300">
+                      {s.logsFound} / {s.logsTotal}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-slate-950/90 p-3">
+                    <div className="text-[10px] text-slate-400 uppercase">Discards Calmed</div>
+                    <div className="mt-0.5 font-mono-tabular text-lg font-bold text-emerald-300">
+                      {s.discardsCalmed}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-slate-950/90 p-3">
+                    <div className="text-[10px] text-slate-400 uppercase">Discards KO&apos;d</div>
+                    <div className="mt-0.5 font-mono-tabular text-lg font-bold text-amber-200">
+                      {s.discardsKnockedOut}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-slate-950/90 px-3 py-2">
+                    <div className="text-[10px] text-slate-400 uppercase">Rosa Calmed</div>
+                    <div className="mt-0.5 font-mono-tabular text-sm font-bold text-amber-200">
+                      {s.rosaCalmed ? 'Yes' : 'No'}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-slate-950/90 px-3 py-2">
+                    <div className="text-[10px] text-slate-400 uppercase">Discards Harmed</div>
+                    <div className="mt-0.5 font-mono-tabular text-sm font-bold text-emerald-300 uppercase">
+                      {s.discardsHarmed}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        }
+        if (re.stage === 'm8_title') {
+          return (
+            <div className="pointer-events-none fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/90 p-6 text-center">
+              <div className="font-mono-tabular text-xs font-bold tracking-[0.34em] text-amber-300/80 uppercase">
+                Next Chapter
+              </div>
+              <h2 className="mt-3 font-display text-5xl font-extrabold tracking-[0.16em] text-white uppercase">
+                {MISSION_8_TITLE_CARD}
+              </h2>
+              <p className="mt-3 text-sm tracking-widest text-slate-300 uppercase">
+                {MISSION_8_SUBTITLE}
+              </p>
+            </div>
+          );
+        }
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="To Be Continued"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/92 p-4"
+          >
+            <div className="w-full max-w-sm rounded-xl border border-white/20 bg-[#07070b] p-7 text-center text-slate-100 shadow-2xl">
+              <h2 className="font-display text-3xl font-extrabold tracking-[0.2em] text-white uppercase">
+                {MISSION_7_PART_C_TBC}
+              </h2>
+              <p className="mt-2 text-xs text-slate-400">
+                THE VAULT remains open beneath KILLA Tower in a quiet, safe state.
+              </p>
+              <button
+                type="button"
+                onClick={() => onDismissMission7RooftopEnding?.()}
+                className="mt-6 w-full rounded-lg bg-amber-500 px-4 py-2.5 font-display text-xs font-bold tracking-wider text-slate-950 uppercase transition-colors hover:bg-amber-400"
+              >
+                Continue Free Roam
+              </button>
+            </div>
+          </div>
+        );
+      })()}
     </>
   );
 }

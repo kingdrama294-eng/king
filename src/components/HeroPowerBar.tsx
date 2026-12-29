@@ -4,13 +4,15 @@ import { HeroPowerSlotState } from '../game/types';
 interface HeroPowerBarProps {
   powers: readonly HeroPowerSlotState[];
   onTriggerSlot: (slot: number) => void;
+  onTriggerCallIn?: (slot: number) => void;
 }
 
 const CIRCLE_R = 20;
 const CIRCLE_C = 2 * Math.PI * CIRCLE_R;
+const CALLIN_R = 22.5;
+const CALLIN_C = 2 * Math.PI * CALLIN_R;
 
 function HeroSilhouetteSvg({ heroId, color }: { heroId: string; color: string }) {
-  // Simple distinctive silhouette per hero
   return (
     <svg viewBox="0 0 36 36" className="h-6 w-6">
       <circle cx="18" cy="10" r="5" fill={color} />
@@ -40,22 +42,26 @@ function HeroSilhouetteSvg({ heroId, color }: { heroId: string; color: string })
 }
 
 /**
- * Reusable 5-slot Hero Power Bar numbered 1 to 5.
- * - Locked slots show a dark silhouette.
- * - Spared hero slots glow warm gold.
+ * 4-slot Hero Power Loadout Bar (Keys 1–4, Hold Tab to swap, Alt + slot for Ally Call-In).
+ * - Empty slots show a dark silhouette.
+ * - Spared hero slots glow warm gold and show an outer Ally Call-In cooldown ring.
  * - Absorbed hero slots burn dark red with the hero silhouette in flames.
- * - Cooldown renders as a circular filling progress ring around the slot.
  */
-export function HeroPowerBar({ powers, onTriggerSlot }: HeroPowerBarProps) {
+export function HeroPowerBar({ powers, onTriggerSlot, onTriggerCallIn }: HeroPowerBarProps) {
   return (
     <div
-      aria-label="Hero Powers (Slots 1-5)"
+      aria-label="Hero Powers Loadout (Slots 1-4)"
       className="pointer-events-auto flex items-center gap-2 rounded-xl border border-white/15 bg-[#050b14]/88 px-2.5 py-1.5 shadow-xl"
     >
-      {powers.map((p) => {
+      {powers.slice(0, 4).map((p) => {
         const cdFrac =
           p.cooldown > 0 ? Math.max(0, Math.min(1, p.cooldownRemaining / p.cooldown)) : 0;
         const ringOffset = CIRCLE_C * cdFrac;
+        const callInTotal = p.callInCooldown ?? 1;
+        const callInRem = p.callInCooldownRemaining ?? 0;
+        const callInFrac =
+          callInTotal > 0 ? Math.max(0, Math.min(1, callInRem / callInTotal)) : 0;
+        const callInOffset = CALLIN_C * callInFrac;
         const isSpared = p.unlocked && p.variant === 'resonance';
         const isAbsorbed = p.unlocked && p.variant === 'scorched';
 
@@ -66,11 +72,15 @@ export function HeroPowerBar({ powers, onTriggerSlot }: HeroPowerBarProps) {
             disabled={!p.unlocked}
             title={
               p.unlocked
-                ? `${p.name} (${isAbsorbed ? 'Scorched' : 'Resonance'}) — ${p.description}`
-                : `${p.name} · Locked`
+                ? `${p.name} (${isAbsorbed ? 'Absorbed' : 'Spared'}) — ${p.description}${p.canCallIn ? ` | Alt+${p.slot}: Call In ${p.heroId}` : ''}`
+                : `Empty Slot ${p.slot} · Hold Tab or visit Genome Map`
             }
             onClick={(e) => {
-              if (p.unlocked) onTriggerSlot(p.slot);
+              if (e.altKey && p.canCallIn && onTriggerCallIn) {
+                onTriggerCallIn(p.slot);
+              } else if (p.unlocked) {
+                onTriggerSlot(p.slot);
+              }
               e.currentTarget.blur();
             }}
             className={`relative flex h-12 w-12 items-center justify-center rounded-lg border transition-transform ${
@@ -81,7 +91,6 @@ export function HeroPowerBar({ powers, onTriggerSlot }: HeroPowerBarProps) {
                   : 'border-red-600/90 bg-gradient-to-b from-red-900/55 via-red-950/90 to-black shadow-[0_0_18px_rgba(220,38,38,0.55)] hover:scale-105'
             }`}
           >
-            {/* Absorbed flame aura behind silhouette */}
             {isAbsorbed && (
               <Flame
                 aria-hidden="true"
@@ -89,19 +98,12 @@ export function HeroPowerBar({ powers, onTriggerSlot }: HeroPowerBarProps) {
               />
             )}
 
-            {/* Silhouette Icon */}
             <HeroSilhouetteSvg
               heroId={p.heroId}
-              color={
-                !p.unlocked
-                  ? '#1e293b'
-                  : isSpared
-                    ? '#fde68a'
-                    : '#f87171'
-              }
+              color={!p.unlocked ? '#1e293b' : isSpared ? '#fde68a' : '#f87171'}
             />
 
-            {/* Filling Cooldown Circle */}
+            {/* Main + Ally Call-In Cooldown Rings */}
             {p.unlocked && (
               <svg
                 aria-hidden="true"
@@ -112,12 +114,8 @@ export function HeroPowerBar({ powers, onTriggerSlot }: HeroPowerBarProps) {
                   cx="24"
                   cy="24"
                   r={CIRCLE_R}
-                  stroke={
-                    isSpared
-                      ? 'rgba(251, 191, 36, 0.25)'
-                      : 'rgba(239, 68, 68, 0.25)'
-                  }
-                  strokeWidth="2.5"
+                  stroke={isSpared ? 'rgba(251, 191, 36, 0.22)' : 'rgba(239, 68, 68, 0.22)'}
+                  strokeWidth="2.4"
                   fill="none"
                 />
                 {cdFrac > 0 && (
@@ -133,23 +131,35 @@ export function HeroPowerBar({ powers, onTriggerSlot }: HeroPowerBarProps) {
                     strokeDashoffset={ringOffset}
                   />
                 )}
+                {p.canCallIn && (
+                  <circle
+                    cx="24"
+                    cy="24"
+                    r={CALLIN_R}
+                    stroke={callInFrac > 0 ? '#38bdf8' : 'rgba(56,189,248,0.35)'}
+                    strokeWidth="1.6"
+                    fill="none"
+                    strokeDasharray={CALLIN_C}
+                    strokeDashoffset={callInOffset}
+                  />
+                )}
               </svg>
             )}
 
-            {/* Slot Number Badge */}
             <span
               className={`absolute top-0.5 left-1 font-mono-tabular text-[9px] font-bold ${
-                !p.unlocked
-                  ? 'text-slate-500'
-                  : isSpared
-                    ? 'text-amber-300'
-                    : 'text-red-300'
+                !p.unlocked ? 'text-slate-500' : isSpared ? 'text-amber-300' : 'text-red-300'
               }`}
             >
               {p.slot}
             </span>
 
-            {/* Cooldown Seconds */}
+            {p.canCallIn && callInFrac <= 0 && (
+              <span className="pointer-events-none absolute right-0.5 bottom-0.5 font-mono-tabular text-[7px] font-bold text-sky-300">
+                ALT
+              </span>
+            )}
+
             {cdFrac > 0 && (
               <span className="absolute inset-0 flex items-center justify-center rounded-lg bg-black/55 font-mono-tabular text-xs font-extrabold text-white">
                 {p.cooldownRemaining.toFixed(1)}

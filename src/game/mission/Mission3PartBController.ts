@@ -4,8 +4,11 @@ import { SoundEffects } from '../audio/SoundEffects';
 import { CutsceneCameraOverride } from '../camera/ThirdPersonCamera';
 import { CollisionWorld } from '../physics/CollisionWorld';
 import { PlayerController } from '../player/PlayerController';
+import { BALANCE } from '../config/BalanceConfig';
 import {
   BossChoiceTelemetry,
+  BossOrderEntry,
+  ChoiceWitnessType,
   DialogueLineState,
   Mission3CompleteStats,
   MissionObjectiveState,
@@ -13,6 +16,16 @@ import {
 } from '../types';
 import { ParticleEffects } from '../vfx/ParticleEffects';
 import { DynamicObjectManager } from '../world/DynamicObjectManager';
+import {
+  getBossDifficultyScale,
+  getLastBossDefeated,
+} from './BossOrderSystem';
+import {
+  BossCounterDef,
+  CHOICE_MOMENT_DEFS,
+  getBossCounterDef,
+  getBossReactionLine,
+} from './BossReactionsContent';
 import {
   MISSION3_PARTB_DEFEAT_LINES,
   MISSION3_PARTB_SPARE_LINES,
@@ -48,7 +61,12 @@ export interface Mission3PartBCallbacks {
   onShakeCamera: (amount: number) => void;
   onDamagePlayer: (amount: number, knockbackVel?: THREE.Vector3) => void;
   onCheckpointReached?: (checkpoint: StoryCheckpointId) => void;
-  onChoiceMade?: (heroId: 'drake', outcome: HeroChoiceOutcome) => void;
+  onChoiceMade?: (
+    heroId: 'drake',
+    outcome: HeroChoiceOutcome,
+    witnessType?: ChoiceWitnessType,
+    witnessWeight?: number,
+  ) => void;
   onMissionComplete?: (stats: Mission3CompleteStats) => void;
 }
 
@@ -80,10 +98,8 @@ interface FlameJetVisual {
   maxHeight: number;
 }
 
-const BOSS_MAX_HP = 900;
-const PHASE2_HP = Math.round(BOSS_MAX_HP * 0.66); // 594
-const PHASE3_HP = Math.round(BOSS_MAX_HP * 0.33); // 297
-const CHOICE_HOLD_SEC = 2.0;
+const BOSS_BASE_MAX_HP = 900;
+const CHOICE_HOLD_SEC = CHOICE_MOMENT_DEFS.drake.holdSeconds;
 
 const _tmpVec = new THREE.Vector3();
 const _tmpVec2 = new THREE.Vector3();
@@ -101,7 +117,21 @@ export class Mission3PartBController {
   private readonly callbacks: Mission3PartBCallbacks;
 
   private phase: Mission3PartBPhase = 'phase1';
-  private bossHp = BOSS_MAX_HP;
+  private maxHp = BOSS_BASE_MAX_HP;
+  private damageScale = 1.0;
+  private bossHp = BOSS_BASE_MAX_HP;
+  private lastBossOverride: BossOrderEntry | null | undefined = undefined;
+  private bossReactionLine: string | null = null;
+  private bossReactionTimer = 0;
+  private activeCounterDef: BossCounterDef | null = null;
+  private counterPhaseActive = false;
+  private counterRingCooldown = 0;
+  private counterRingActive = false;
+  private counterRingRadius = 0;
+  private counterRingHitPlayer = false;
+  private counterRingMesh: THREE.Mesh | null = null;
+  private lastNoteWaveMesh: THREE.Mesh | null = null;
+  private lastNoteWaveRadius = 1.5;
   private elapsedSec = 0;
   private partAElapsedCarry = 0;
   private civiliansSavedCarry = 200;
@@ -489,6 +519,67 @@ export class Mission3PartBController {
     this.sparkOrb = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.42, 12, 10)), this.sparkOrbMat);
     this.sparkOrb.visible = false;
     this.root.add(this.sparkOrb);
+
+    // 11. Pooled floor shockwave ring for drake_sound_rings counter phase
+    const cRingGeo = this.trackGeo(new THREE.RingGeometry(0.86, 1.0, 48));
+    cRingGeo.rotateX(-Math.PI / 2);
+    const cRingMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    this.counterRingMesh = new THREE.Mesh(cRingGeo, cRingMat);
+    this.counterRingMesh.position.y = 0.35;
+    this.counterRingMesh.visible = false;
+    this.root.add(this.counterRingMesh);
+
+    // 12. The Last Note slow-mo final wave ring
+    const lnGeo = this.trackGeo(new THREE.TorusGeometry(1.0, 0.08, 12, 36));
+    const lnMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xe0f2fe,
+        transparent: true,
+        opacity: 0.72,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    this.lastNoteWaveMesh = new THREE.Mesh(lnGeo, lnMat);
+    this.lastNoteWaveMesh.visible = false;
+    this.root.add(this.lastNoteWaveMesh);
+  }
+
+  public setLastBossOverride(override: BossOrderEntry | null | undefined): void {
+    this.lastBossOverride = override;
+  }
+
+  public isAntiControlActive(): boolean {
+    return (
+      this.counterPhaseActive &&
+      this.activeCounterDef?.counterKey === 'drake_anti_control' &&
+      !this.isInputBlocked()
+    );
+  }
+
+  public jumpToChoiceMoment(player: PlayerController): void {
+    this.bossHp = 0;
+    this.enterDefeatSequence(player);
+    this.activeDialogue = null;
+    this.dialogueAudio?.stopLine();
+    this.phase = 'choice';
+    this.slowMoActive = true;
+    this.spareHoldProgress = 0;
+    this.absorbHoldProgress = 0;
+    this.lastNoteWaveRadius = 1.2;
+    if (this.lastNoteWaveMesh) {
+      this.lastNoteWaveMesh.visible = true;
+      this.lastNoteWaveMesh.position.copy(this.layout.drakeGroup.position).add(new THREE.Vector3(0, 1.35, 0.4));
+    }
+    player.setCutsceneLock(true, true);
   }
 
   public setDialogueAudioAdapter(adapter: DialogueAudioAdapter | null): void {
@@ -531,8 +622,23 @@ export class Mission3PartBController {
       return;
     }
 
+    const scale = getBossDifficultyScale();
+    this.maxHp = Math.round(BOSS_BASE_MAX_HP * scale.healthMultiplier);
+    this.damageScale = scale.damageMultiplier;
+    const lastBoss =
+      this.lastBossOverride !== undefined ? this.lastBossOverride : getLastBossDefeated();
+    const rLine = getBossReactionLine('drake', lastBoss);
+    this.bossReactionLine = rLine || null;
+    this.bossReactionTimer = rLine ? 6.0 : 0;
+    this.activeCounterDef = getBossCounterDef('drake', lastBoss);
+    this.counterPhaseActive = false;
+    this.counterRingActive = false;
+    this.counterRingCooldown = 1.2;
+    if (this.counterRingMesh) this.counterRingMesh.visible = false;
+    if (this.lastNoteWaveMesh) this.lastNoteWaveMesh.visible = false;
+
     this.phase = 'phase1';
-    this.bossHp = BOSS_MAX_HP;
+    this.bossHp = this.maxHp;
     this.layout.drakeGroup.position.copy(this.layout.drakeOriginPos);
     player.setCutsceneLock(false, false);
     this.beatMusic.setIntensity(1.0);
@@ -564,6 +670,11 @@ export class Mission3PartBController {
         this.slowMoActive = true;
         this.spareHoldProgress = 0;
         this.absorbHoldProgress = 0;
+        this.lastNoteWaveRadius = 1.2;
+        if (this.lastNoteWaveMesh) {
+          this.lastNoteWaveMesh.visible = true;
+          this.lastNoteWaveMesh.position.copy(this.layout.drakeGroup.position).add(new THREE.Vector3(0, 1.35, 0.4));
+        }
         player.setCutsceneLock(true, true);
       }
     } else if (this.phase === 'spare_outcome' && this.activeDialogue) {
@@ -667,7 +778,10 @@ export class Mission3PartBController {
             }
           }
         } else {
-          this.callbacks.onDamagePlayer(damage, normDir.clone().multiplyScalar(knockback));
+          this.callbacks.onDamagePlayer(
+            Math.round(damage * this.damageScale),
+            normDir.clone().multiplyScalar(knockback),
+          );
         }
       }
     }
@@ -719,9 +833,19 @@ export class Mission3PartBController {
       return;
     }
 
-    if (this.phase === 'phase1' && this.bossHp <= PHASE2_HP) {
+    if (
+      !this.counterPhaseActive &&
+      this.activeCounterDef &&
+      this.bossHp <= this.maxHp * BALANCE.bossCounters.triggerHealthRatio
+    ) {
+      this.counterPhaseActive = true;
+      this.counterRingCooldown = 0.8;
+      this.showAlert(this.activeCounterDef.hintText, 4.2);
+    }
+
+    if (this.phase === 'phase1' && this.bossHp <= this.maxHp * 0.66) {
       this.enterPhase2();
-    } else if (this.phase === 'phase2' && this.bossHp <= PHASE3_HP) {
+    } else if (this.phase === 'phase2' && this.bossHp <= this.maxHp * 0.33) {
       this.enterPhase3();
     }
   }
@@ -793,7 +917,9 @@ export class Mission3PartBController {
   private executeChoice(outcome: HeroChoiceOutcome): void {
     this.chosenOutcome = outcome;
     this.outcomeTimer = 0;
-    this.callbacks.onChoiceMade?.('drake', outcome);
+    const def = CHOICE_MOMENT_DEFS.drake;
+    if (this.lastNoteWaveMesh) this.lastNoteWaveMesh.visible = false;
+    this.callbacks.onChoiceMade?.('drake', outcome, def.witnessType, def.witnessWeight);
 
     if (outcome === 'spared') {
       this.phase = 'spare_outcome';
@@ -902,7 +1028,7 @@ export class Mission3PartBController {
     holdE: boolean,
     holdQ: boolean,
   ): CutsceneCameraOverride | null {
-    const scaledDt = this.slowMoActive ? dt * 0.35 : dt;
+    const scaledDt = this.slowMoActive ? dt * BALANCE.choiceMoment.slowMoScale : dt;
     this.elapsedSec += scaledDt;
     this.lastPlayerPos.copy(player.position);
 
@@ -911,8 +1037,57 @@ export class Mission3PartBController {
       this.alertTimer = Math.max(0, this.alertTimer - dt);
       if (this.alertTimer === 0) this.alertBanner = null;
     }
+    if (this.bossReactionTimer > 0) {
+      this.bossReactionTimer = Math.max(0, this.bossReactionTimer - dt);
+      if (this.bossReactionTimer === 0) this.bossReactionLine = null;
+    }
     if (this.drakeStunTimer > 0) this.drakeStunTimer = Math.max(0, this.drakeStunTimer - dt);
     if (this.breathTimer > 0) this.breathTimer = Math.max(0, this.breathTimer - dt);
+
+    // Drake counter phase: sweeping floor sound shockwave rings vs Emily/blinkers
+    if (
+      this.counterPhaseActive &&
+      this.activeCounterDef?.counterKey === 'drake_sound_rings' &&
+      !this.isInputBlocked() &&
+      this.counterRingMesh
+    ) {
+      if (!this.counterRingActive) {
+        this.counterRingCooldown -= dt;
+        if (this.counterRingCooldown <= 0) {
+          this.counterRingActive = true;
+          this.counterRingRadius = 1.6;
+          this.counterRingHitPlayer = false;
+          this.counterRingMesh.visible = true;
+          this.counterRingMesh.position.set(
+            this.layout.drakeGroup.position.x,
+            0.35,
+            this.layout.drakeGroup.position.z,
+          );
+        }
+      } else {
+        this.counterRingRadius += BALANCE.bossCounters.drakeRingSpeedMs * dt;
+        this.counterRingMesh.scale.set(this.counterRingRadius, this.counterRingRadius, 1);
+        const dx = player.position.x - this.counterRingMesh.position.x;
+        const dz = player.position.z - this.counterRingMesh.position.z;
+        const pDist = Math.hypot(dx, dz);
+        if (
+          !this.counterRingHitPlayer &&
+          Math.abs(pDist - this.counterRingRadius) < 1.35 &&
+          player.position.y < 2.2
+        ) {
+          this.counterRingHitPlayer = true;
+          this.callbacks.onDamagePlayer(
+            Math.round(BALANCE.bossCounters.drakeRingDamage * this.damageScale),
+          );
+          this.callbacks.onShakeCamera(0.28);
+        }
+        if (this.counterRingRadius >= BALANCE.bossCounters.drakeRingMaxRadius) {
+          this.counterRingActive = false;
+          this.counterRingMesh.visible = false;
+          this.counterRingCooldown = BALANCE.bossCounters.drakeRingCooldownSec;
+        }
+      }
+    }
 
     const pulse = this.beatMusic.getBeatPulse();
 
@@ -1151,17 +1326,23 @@ export class Mission3PartBController {
     }
 
     if (this.phase === 'choice') {
+      if (this.lastNoteWaveMesh) {
+        this.lastNoteWaveRadius += dt * 0.9;
+        if (this.lastNoteWaveRadius > 4.2) this.lastNoteWaveRadius = 1.1;
+        this.lastNoteWaveMesh.scale.setScalar(this.lastNoteWaveRadius);
+        this.lastNoteWaveMesh.lookAt(player.position.x, player.position.y + 1.2, player.position.z);
+      }
       if (holdE) {
         this.spareHoldProgress = Math.min(1, this.spareHoldProgress + dt / CHOICE_HOLD_SEC);
-        this.absorbHoldProgress = Math.max(0, this.absorbHoldProgress - dt * 1.4);
+        this.absorbHoldProgress = 0;
         if (this.spareHoldProgress >= 1) this.executeChoice('spared');
       } else if (holdQ) {
         this.absorbHoldProgress = Math.min(1, this.absorbHoldProgress + dt / CHOICE_HOLD_SEC);
-        this.spareHoldProgress = Math.max(0, this.spareHoldProgress - dt * 1.4);
+        this.spareHoldProgress = 0;
         if (this.absorbHoldProgress >= 1) this.executeChoice('absorbed');
       } else {
-        this.spareHoldProgress = Math.max(0, this.spareHoldProgress - dt * 1.1);
-        this.absorbHoldProgress = Math.max(0, this.absorbHoldProgress - dt * 1.1);
+        this.spareHoldProgress = 0;
+        this.absorbHoldProgress = 0;
       }
 
       return {
@@ -1260,14 +1441,22 @@ export class Mission3PartBController {
       };
     }
 
+    const choiceDef = CHOICE_MOMENT_DEFS.drake;
     const bossChoice: BossChoiceTelemetry | null =
       this.phase === 'choice'
         ? {
             heroId: 'drake',
-            bossLabel: 'KLAXON',
+            bossLabel: choiceDef.bossLabel,
             powerName: 'Phoenix Cry',
             spareHoldProgress: this.spareHoldProgress,
             absorbHoldProgress: this.absorbHoldProgress,
+            spareLabel: choiceDef.spareLabel,
+            absorbLabel: choiceDef.absorbLabel,
+            spareActionText: choiceDef.spareActionText,
+            absorbActionText: choiceDef.absorbActionText,
+            spareMode: choiceDef.spareMode,
+            witnessLabel: choiceDef.witnessLabel,
+            isLiveBroadcast: true,
           }
         : null;
 
@@ -1303,7 +1492,7 @@ export class Mission3PartBController {
           ? {
               label: 'KLAXON',
               health: Math.round(this.bossHp),
-              maxHealth: BOSS_MAX_HP,
+              maxHealth: this.maxHp,
               phaseText: phaseLabel,
             }
           : null,
@@ -1318,6 +1507,12 @@ export class Mission3PartBController {
           ? this.beatMusic.getBeatIndex()
           : undefined,
       missionAlert: this.alertBanner,
+      bossReactionLine: this.bossReactionLine,
+      counterPhaseHint:
+        this.counterPhaseActive && !this.isInputBlocked()
+          ? (this.activeCounterDef?.hintText ?? null)
+          : null,
+      liveBroadcastBadge: this.phase !== 'complete',
     };
   }
 

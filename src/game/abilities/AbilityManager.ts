@@ -170,13 +170,6 @@ export class AbilityManager implements EnergyPool {
           this.flight.deactivate(ctx);
         }
         break;
-      case 'KeyE':
-        if (!this.unlockedPowers.has('telekinesis')) break;
-        if (this.selectedId !== 'telekinesis') {
-          this.selectById('telekinesis', ctx);
-        }
-        this.telekinesis.onInteract(ctx);
-        break;
       case 'KeyT':
         if (this.selectedId === 'fire' && this.unlockedPowers.has('fire')) {
           this.fire.performFlameBurst(ctx);
@@ -185,11 +178,6 @@ export class AbilityManager implements EnergyPool {
             this.selectById('telekinesis', ctx);
           }
           this.telekinesis.performForcePulse(ctx);
-        }
-        break;
-      case 'KeyX':
-        if (this.unlockedPowers.has('flight') && this.flight.isActive) {
-          this.flight.performFlashTravel(ctx);
         }
         break;
       case 'BracketRight':

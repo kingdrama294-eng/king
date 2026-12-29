@@ -1,13 +1,16 @@
 import {
   Activity,
   Cpu,
+  Eye,
   Flame,
+  Gauge,
   HeartPulse,
   Orbit,
   Package,
   Shield,
   ShoppingBag,
   Sparkles,
+  Sun,
   Wind,
   X,
   Zap,
@@ -45,6 +48,12 @@ function getUpgradeIcon(id: UpgradeId) {
       return <Orbit className="h-4 w-4 text-violet-400" />;
     case 'rebirth_mastery':
       return <HeartPulse className="h-4 w-4 text-emerald-300" />;
+    case 'sungaze_heat_capacity':
+      return <Eye className="h-4 w-4 text-orange-300" />;
+    case 'sungaze_heat_recovery':
+      return <Gauge className="h-4 w-4 text-amber-300" />;
+    case 'sungaze_daybreak_cooldown':
+      return <Sun className="h-4 w-4 text-yellow-300" />;
   }
 }
 
@@ -142,7 +151,7 @@ export function ShopOverlayModal({
               <div className="h-6 w-px bg-white/10" />
               <div>
                 <div className="text-[10px] tracking-wider text-slate-400 uppercase">
-                  Embers
+                  Kindling
                 </div>
                 <div className="inline-flex items-center gap-1 font-mono-tabular text-sm font-bold text-orange-300">
                   <Flame className="h-3.5 w-3.5 text-orange-400" />
@@ -278,7 +287,7 @@ export function ShopOverlayModal({
                     <p className="mt-1 text-xs text-slate-300">
                       {activeCourier
                         ? `Active delivery to ${activeCourier.targetShopName} (${activeCourier.distanceMeters}m · ${activeCourier.timeRemaining}s left).`
-                        : 'Carry a sealed parcel across Meridian City to another open storefront before the clock expires for cash and Embers.'}
+                        : 'Carry a sealed parcel across Meridian City to another open storefront before the clock expires for cash and Kindling.'}
                     </p>
                   </div>
                   <button
@@ -331,7 +340,7 @@ export function ShopOverlayModal({
                 </span>
                 <span className="inline-flex items-center gap-1 font-mono-tabular font-semibold text-orange-300">
                   <Sparkles className="h-3.5 w-3.5 text-orange-400" />
-                  {act2.embers} Embers Available
+                  {act2.embers} Kindling Available
                 </span>
               </div>
 
@@ -391,7 +400,7 @@ export function ShopOverlayModal({
                               : 'border-orange-400/70 bg-orange-500/20 text-orange-200 hover:bg-orange-500/30 hover:text-white'
                         }`}
                       >
-                        {maxed ? 'Maxed Out' : `Install · ${cost} Embers`}
+                        {maxed ? 'Maxed Out' : `Install · ${cost} Kindling`}
                       </button>
                     </div>
                   );

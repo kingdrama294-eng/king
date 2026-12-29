@@ -164,6 +164,27 @@ export function getTerrainHeight(x: number, z: number): number {
       mtnH = Math.max(mtnH, peakCap);
     }
 
+    // Reserved Highland: Observatory Hill (-120, -1920) peaking near ~64m with flat crest pad
+    const dObsHill = Math.hypot(x - -120, z - -1920);
+    if (dObsHill < 620) {
+      const obsShape = 1 - smoothstep(90, 620, dObsHill);
+      mtnH = Math.max(mtnH, 16 + obsShape * 48);
+    }
+
+    // Reserved Highland: Highfall Reservoir & Dam (1800, -1800) plateau near ~42m
+    const dHighfall = Math.hypot(x - 1800, z - -1800);
+    if (dHighfall < 680) {
+      const hfShape = 1 - smoothstep(140, 680, dHighfall);
+      mtnH = Math.max(mtnH, 12 + hfShape * 30);
+    }
+
+    // Outer northern mountain rim approaching world border (z < -2900)
+    if (z < -2900) {
+      const borderT = smoothstep(-2900, -3720, z);
+      const ridgeVar = Math.sin(x * 0.0045) * 32 + Math.cos(x * 0.011) * 18;
+      mtnH = Math.max(mtnH, 48 + borderT * 185 + ridgeVar * borderT);
+    }
+
     // Keep Highway Tunnel approach flat around x = 0, z in [-520, -360]
     const dTunnelAxis = Math.abs(x);
     if (dTunnelAxis < 26 && z > -535 && z < -360) {

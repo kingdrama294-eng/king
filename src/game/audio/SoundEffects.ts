@@ -439,6 +439,10 @@ export class SoundEffects {
     this.engine.playAtriumSynthEvent('clock_tick');
   }
 
+  public playHeartbeat(): void {
+    this.engine.playAtriumSynthEvent('heartbeat');
+  }
+
   public playTimeResumeCrash(): void {
     this.engine.playAtriumSynthEvent('crash_resume');
   }
@@ -499,7 +503,89 @@ export class SoundEffects {
     this.engine.playAtriumSynthEvent('thunder');
   }
 
+  // -------------------------------------------------------------------------
+  // PHONIX Starting Kit Audio Cues
+  // -------------------------------------------------------------------------
+  public playComboFinisher(): void {
+    this.engine.playAtriumSynthEvent('chunk_hit');
+    this.engine.playAtriumSynthEvent('rebirth_roar');
+  }
+
+  public playBlazeFist(fullCharge: boolean): void {
+    this.engine.playAtriumSynthEvent(fullCharge ? 'rebirth' : 'chunk_hit');
+  }
+
+  public playQuake(diveBoosted: boolean): void {
+    this.engine.playAtriumSynthEvent(diveBoosted ? 'crash_resume' : 'drake_rumble');
+  }
+
+  public playSparkBurst(charged: boolean): void {
+    this.engine.playAtriumSynthEvent(charged ? 'ring_pass' : 'emily_teleport');
+  }
+
+  public playSparkTargetHit(kind: 'beacon' | 'switch'): void {
+    this.engine.playAtriumSynthEvent(kind === 'beacon' ? 'upgrade_buy' : 'keycard');
+  }
+
+  public playGrabSound(): void {
+    this.playUiClick();
+  }
+
+  public playThrowSound(): void {
+    this.engine.playAtriumSynthEvent('turn_boost');
+  }
+
+  public playParryBurn(): void {
+    this.engine.playAtriumSynthEvent('ring_pass');
+    this.engine.playAtriumSynthEvent('chunk_hit');
+  }
+
+  public playHeatSightToggle(active: boolean): void {
+    this.engine.playAtriumSynthEvent(active ? 'freeze_snap' : 'clock_tick');
+  }
+
+  public playWingRoll(): void {
+    this.engine.playAtriumSynthEvent('turn_boost');
+  }
+
+  public playLedgeGrab(): void {
+    this.playLandThud(5.5);
+  }
+
+  // -------------------------------------------------------------------------
+  // Sungaze Eye Beam Audio Cues
+  // -------------------------------------------------------------------------
+  public playSungazePinpoint(): void {
+    this.engine.playSungazePinpoint();
+  }
+
+  public updateSungazeChargeHum(progress01: number): void {
+    this.engine.updateSungazeChargeHum(progress01);
+  }
+
+  public stopSungazeChargeHum(): void {
+    this.engine.stopSungazeChargeHum();
+  }
+
+  public updateSungazeBeamLoop(active: boolean, intensity01 = 1): void {
+    this.engine.updateSungazeBeamLoop(active, intensity01);
+  }
+
+  public stopSungazeBeamLoop(): void {
+    this.engine.stopSungazeBeamLoop();
+  }
+
+  public playSungazeDaybreak(): void {
+    this.engine.playSungazeDaybreak();
+  }
+
+  public playSungazeOverheatHiss(): void {
+    this.engine.playSungazeOverheatHiss();
+  }
+
   public dispose(): void {
+    this.engine.stopSungazeChargeHum();
+    this.engine.stopSungazeBeamLoop();
     for (const tid of this.pendingTimeouts) {
       window.clearTimeout(tid);
     }

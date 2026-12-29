@@ -93,8 +93,15 @@ export type GameMode =
   | 'mission4_part_b'
   | 'mission5_part_a'
   | 'mission5_part_b'
+  | 'mission6_part_a'
+  | 'mission6_part_b'
+  | 'mission7_part_a'
+  | 'mission8'
+  | 'service_annex'
+  | 'arena_tunnel'
   | 'story_transition'
   | 'hales_hideout'
+  | 'training_yard'
   | 'open_world';
 
 export type DialogueSpeaker =
@@ -107,6 +114,8 @@ export type DialogueSpeaker =
   | 'EMILY'
   | 'DRAKE'
   | 'ANCHOR'
+  | 'ROSA'
+  | 'HOLLOW'
   | 'PHONIX';
 
 export type DialogueMode = 'cutscene' | 'comms';
@@ -120,6 +129,56 @@ export interface DialogueLineState {
   mode: DialogueMode;
   audioId?: string;
   voiceClipUrl?: string;
+}
+
+export type DialogueTone = 'spark' | 'ash' | 'flame';
+
+export type HaleConfessionChoice = 'forgive' | 'question' | 'walk_away';
+
+export interface DialogueChoiceOption {
+  tone: DialogueTone;
+  label: string;
+  text: string;
+  neutralKey?: HaleConfessionChoice;
+}
+
+export interface DialogueChoiceState {
+  id: string;
+  promptSpeaker: DialogueSpeaker;
+  promptLabel: string;
+  /** When true, renders in neutral white and does NOT increment toneCounts */
+  neutral?: boolean;
+  options: [DialogueChoiceOption, DialogueChoiceOption, DialogueChoiceOption];
+}
+
+export interface ToneCounts {
+  spark: number;
+  ash: number;
+  flame: number;
+}
+
+export type VaultFragmentId =
+  | 'drake_broadcast'
+  | 'emily_subject04'
+  | 'kai_vault_codes'
+  | 'brian_manifest';
+
+export interface BossOrderEntry {
+  heroId: HeroId;
+  outcome: 'spared' | 'absorbed';
+}
+
+export interface TutorialPromptState {
+  id: string;
+  title: string;
+  keyHint: string;
+  detail: string;
+}
+
+export interface DistrictBannerState {
+  name: string;
+  heroName: string;
+  colorHex: string;
 }
 
 export interface MissionObjectiveState {
@@ -232,9 +291,48 @@ export interface MissionTelemetry {
   showToBeContinued?: boolean;
   failReasonBanner?: string | null;
   mission5Stats?: Mission5CompleteStats | null;
-  mindscapeMemoryEffect?: 'none' | 'birthday' | 'mother' | 'tanks' | 'screaming' | 'cold';
+  mindscapeMemoryEffect?: 'none' | 'birthday' | 'mother' | 'tanks' | 'screaming' | 'cold' | 'hand_glass';
   mindscapeMemoryLabel?: string | null;
   mindscapeShatterFlash?: number;
+  activeDialogueChoice?: DialogueChoiceState | null;
+  activeTutorialPrompt?: TutorialPromptState | null;
+  districtBanner?: DistrictBannerState | null;
+  confessionComingSoon?: boolean;
+  vaultComingSoon?: boolean;
+  vault?: VaultTelemetry;
+  mission7RooftopEnding?: {
+    active: boolean;
+    stage: 'mark' | 'summary' | 'm8_title' | 'tbc';
+    summary: {
+      elapsedSeconds: number;
+      discardsCalmed: number;
+      discardsKnockedOut: number;
+      logsFound: number;
+      logsTotal: number;
+      rosaCalmed: boolean;
+      discardsHarmed: 'none';
+    } | null;
+  } | null;
+  stratosphere?: StratosphereTelemetry;
+  mission8?: Mission8Telemetry;
+  loadoutOverflowOpen?: boolean;
+  commsIconOverride?: 'amber' | 'violet' | 'dark' | null;
+  passphrasePromptActive?: boolean;
+  counterPhaseHint?: string | null;
+  foreshadowLevel?: 1 | 2 | 3 | 4;
+  foreshadowText?: string | null;
+  handGlassForeshadow?: boolean;
+  handGlassOpacity?: number;
+  genesisDashboardText?: string | null;
+  cryoCarPrompt?: string | null;
+  bossReactionLine?: string | null;
+  hunchedFigureVisible?: boolean;
+  arenaPowerOutage?: boolean;
+  liveBroadcastBadge?: boolean;
+  mission6Stats?: Mission6CompleteStats | null;
+  showIgnitePrompt?: boolean;
+  spareSprintTimer?: { remaining: number; max: number } | null;
+  bridgeHazardText?: string | null;
 }
 
 export type HeroId = 'drake' | 'emily' | 'kai' | 'brian' | 'mark';
@@ -251,11 +349,59 @@ export interface HeroPowerSlotState {
   heroId: HeroId;
   powerId: HeroPowerId;
   name: string;
+  spareName?: string;
+  absorbName?: string;
   unlocked: boolean;
+  equipped: boolean;
   variant: 'none' | 'resonance' | 'scorched';
   cooldown: number;
   cooldownRemaining: number;
+  callInCooldown?: number;
+  callInCooldownRemaining?: number;
+  canCallIn?: boolean;
+  callInLine?: string;
   description: string;
+}
+
+export interface EmberRebirthTelemetry {
+  visible: boolean;
+  baseSegments: number;
+  extraSegments: number;
+  totalSegments: number;
+  fillUnits: number;
+  fillRatio: number;
+  isFull: boolean;
+  fillRatePerSec: number;
+  rebirthUsedThisEncounter: boolean;
+  burnoutActive: boolean;
+  burnoutTimer: number;
+  burnoutDuration: number;
+  burnoutSegmentsRefilled: number;
+  igniteHoldProgress: number;
+  flareTimeRemaining: number;
+  flareTimeDuration: number;
+  rebirthUnbound: boolean;
+  igniteLearned: boolean;
+  ashedOverlayTimer: number;
+  ashedTickerText: string | null;
+  ashedDrop: { active: boolean; x: number; y: number; z: number; amount: number } | null;
+  quickWheelOpen: boolean;
+  quickWheelSelectedSlot: number;
+  devFusionsEnabled: boolean;
+  fusionBanner: string | null;
+  callInBanner: string | null;
+  tutorialToast: string | null;
+}
+
+export type ChoiceWitnessType = 'live_broadcast' | 'crowd' | 'camera' | 'unseen';
+
+export interface ReputationEventRecord {
+  id: string;
+  heroId: HeroId;
+  outcome: 'spared' | 'absorbed';
+  witnessType: ChoiceWitnessType;
+  weight: number;
+  timestamp: number;
 }
 
 export interface BossChoiceTelemetry {
@@ -264,6 +410,15 @@ export interface BossChoiceTelemetry {
   powerName: string;
   spareHoldProgress: number;
   absorbHoldProgress: number;
+  spareLabel?: string;
+  absorbLabel?: string;
+  spareActionText?: string;
+  absorbActionText?: string;
+  spareMode?: 'hold_e' | 'cut_strings';
+  stringsCut?: boolean[];
+  stringsTotal?: number;
+  witnessLabel?: string;
+  isLiveBroadcast?: boolean;
 }
 
 export interface Mission3CompleteStats {
@@ -290,6 +445,12 @@ export interface Mission5CompleteStats {
   elapsedSeconds: number;
   timesSpotted: number;
   blocksFreed: number;
+  choice: 'spared' | 'absorbed';
+}
+
+export interface Mission6CompleteStats {
+  elapsedSeconds: number;
+  parries: number;
   choice: 'spared' | 'absorbed';
 }
 
@@ -347,6 +508,26 @@ export interface CombatTelemetry {
   audioVolumes: AudioBusVolumes;
   mouseSensitivity: number;
   invincible: boolean;
+  comboCount?: number;
+  comboWindowActive?: boolean;
+  blazeFistCharge?: number;
+  diveCharged?: boolean;
+  sparkCharge?: number;
+  guardMeter?: number;
+  parryFlash?: number;
+  heatSightActive?: boolean;
+  grabbedLabel?: string | null;
+  pinHoldProgress?: number;
+  isHoldingEnemy?: boolean;
+  showHitboxes?: boolean;
+  allMovesUnlocked?: boolean;
+  heatSightMarkers?: {
+    id: string;
+    kind: 'weak_point' | 'hidden_enemy' | 'danger_person' | 'drone_trail';
+    screenX: number;
+    screenY: number;
+    label?: string;
+  }[];
 }
 
 export interface InteractionPromptInfo {
@@ -522,6 +703,46 @@ export interface PerfTelemetry {
   effectivePixelRatio?: number;
   adaptiveResolutionEnabled?: boolean;
   postProcessingEnabled?: boolean;
+  skywayActiveVehicles?: number;
+  skywayColliders?: number;
+  worldColliderCount?: number;
+}
+
+export interface WorldPlanDebugTelemetry {
+  showOverlay: boolean;
+  roadNodes: number;
+  roadEdges: number;
+  connectedComponents: number;
+  disconnectedEdges: number;
+  deadEnds: number;
+  overlappingRoadPairs: number;
+  futureExpansionGates: number;
+  anchorsChecked: number;
+  anchorsOutsideActive: number;
+  anchorsMissingGround: number;
+  mission6BBridgeReady: boolean;
+  mission7AnnexReady?: boolean;
+  mission8SkyReady?: boolean;
+  undergroundOverlayVisible?: boolean;
+  sealedDoorsUnlocked?: boolean;
+  rooftopRainEnabled?: boolean;
+  mission8StormEnabled?: boolean;
+  undergroundVolumes?: number;
+  undergroundIssues?: string[];
+  totalColliders: number;
+  issues: string[];
+  timestamp: string | null;
+}
+
+export interface SkywayDebugTelemetry {
+  showCollision: boolean;
+  trafficDensity: number;
+  segmentCount: number;
+  disconnectedCount: number;
+  corridorViolationCount: number;
+  fallTestResult: string | null;
+  safetyNetSaves: number;
+  validationLines: string[];
 }
 
 export type ControlModePreference = 'auto' | 'mobile' | 'desktop';
@@ -626,9 +847,41 @@ export type UpgradeId =
   | 'arc_overload'
   | 'pyro_surge'
   | 'tk_mastery'
-  | 'rebirth_mastery';
+  | 'rebirth_mastery'
+  | 'sungaze_heat_capacity'
+  | 'sungaze_heat_recovery'
+  | 'sungaze_daybreak_cooldown';
 
 export type UpgradeLevels = Record<UpgradeId, number>;
+
+export type SungazeActiveForm =
+  | 'none'
+  | 'charging_sunbeam'
+  | 'pinpoint'
+  | 'sunbeam'
+  | 'charging_daybreak'
+  | 'daybreak';
+
+export interface SungazeTelemetry {
+  heat: number;
+  maxHeat: number;
+  baseMaxHeat: number;
+  burnoutShrunk: boolean;
+  overheated: boolean;
+  overheatRemainingSec: number;
+  daybreakCooldownSec: number;
+  daybreakMaxCooldownSec: number;
+  daybreakChargeProgress: number;
+  sunbeamChargeProgress: number;
+  activeForm: SungazeActiveForm;
+  beamCutOffActive: boolean;
+  daybreakBlockedReason: string | null;
+  infiniteHeat: boolean;
+  showDebugValues: boolean;
+  unlockedPinpoint: boolean;
+  unlockedSunbeam: boolean;
+  unlockedDaybreak: boolean;
+}
 
 export type ShopCategory =
   | 'mall'
@@ -722,12 +975,220 @@ export interface ShopsTelemetry {
 export type HideoutStationId =
   | 'mission_board'
   | 'upgrade_station'
+  | 'genome_map'
   | 'files_terminal'
+  | 'news_terminal'
+  | 'memory_wall'
+  | 'rest_cot'
+  | 'reset_dummies'
   | 'talk_hale'
   | 'talk_drake'
   | 'talk_emily'
   | 'talk_kai'
+  | 'talk_brian'
+  | 'talk_mark'
   | 'exit_city';
+
+export interface NestBroadcastDef {
+  id: string;
+  missionKey: 'mission2' | 'mission7' | 'mission8' | Act2MissionId;
+  outcome: 'any' | 'spared' | 'absorbed';
+  headline: string;
+  banner: string;
+  anchor: string;
+  body: string;
+  ticker: string;
+}
+
+export interface StratosphereTelemetry {
+  active: boolean;
+  factor: number;
+  thinAirActive: boolean;
+  thinAirEnabled: boolean;
+  air: number;
+  maxAir: number;
+  airRatio: number;
+  softCeilingActive: boolean;
+  softCeilingPullRatio: number;
+  altitudeMeters: number;
+  showAirDebug: boolean;
+  memoryMb: number;
+  peakMemoryMb: number;
+  climbsCompleted: number;
+}
+
+export interface Mission8CompleteStats {
+  elapsedSeconds: number;
+  parries: number;
+  highestAltitude: number;
+  choice: 'spared' | 'absorbed';
+}
+
+export interface Mission8Telemetry {
+  active: boolean;
+  phase:
+    | 'opening'
+    | 'phase1'
+    | 'phase2'
+    | 'phase3'
+    | 'choice'
+    | 'dive'
+    | 'complete'
+    | 'act3_end'
+    | 'days_later'
+    | 'tbc';
+  heIsLearning: boolean;
+  learningRepeatCount: number;
+  learningMoveName: string;
+  showLearningDebug: boolean;
+  counterActive: boolean;
+  counterHint: string | null;
+  lightningWarning: boolean;
+  cryWeakHint: boolean;
+  daybreakLocked: boolean;
+  markAirRatio: number;
+  markRecoveringAir: boolean;
+  diveDistanceMeters: number;
+  diveTargetMeters: number;
+  diveTimeRemaining: number;
+  diveBoostActive: boolean;
+  diveFailedFlash: boolean;
+  choiceHoldSpare: number;
+  choiceHoldAbsorb: number;
+  stats: Mission8CompleteStats | null;
+}
+
+export interface NestTrainingTelemetry {
+  comboCount: number;
+  maxCombo: number;
+  /** 0..1 progress remaining in 5-hit combo timing window */
+  comboWindowRatio: number;
+  parryCount: number;
+  dps: number;
+  totalDamage: number;
+}
+
+export interface NestTelemetry {
+  timeOfDay: number;
+  clockText: string;
+  phase: 'morning' | 'afternoon' | 'evening' | 'night';
+  dayCyclePaused: boolean;
+  activeSpace: string;
+  playerX: number;
+  playerZ: number;
+  unlockedSpaces: string[];
+  watchedBroadcasts: string[];
+  availableBroadcasts: NestBroadcastDef[];
+  memoryWallCount: number;
+  memoryWallCapacity: number;
+  haleConfession: HaleConfessionChoice | null;
+  vaultMarkerActive: boolean;
+  training: NestTrainingTelemetry;
+  crewStatuses: Record<'drake' | 'emily' | 'kai' | 'brian' | 'mark', 'locked' | 'spared' | 'absorbed'>;
+}
+
+export type VaultDiscardKind = 'wanderer' | 'climber' | 'hulk';
+
+export type VaultDiscardAIState =
+  | 'patrol'
+  | 'investigate'
+  | 'chase'
+  | 'search'
+  | 'stunned'
+  | 'calmed'
+  | 'knocked_out';
+
+export interface VaultTelemetry {
+  sublevel: number;
+  sublevelTitle: string;
+  roomLabel: string;
+  flashlightOn: boolean;
+  inAtrium: boolean;
+  flightAllowed: boolean;
+  lowCeilingToast: string | null;
+  noiseLevel: number;
+  showNoiseMeter: boolean;
+  commsStaticLevel: number;
+  commsDead: boolean;
+  discardsCalmed: number;
+  discardsKnockedOut: number;
+  discardsTotal: number;
+  logsFound: number;
+  logsTotal: number;
+  sootheProgress: number;
+  sootheTargetLabel: string | null;
+  activeLogSubtitle: {
+    code: string;
+    speaker: 'GENESIS';
+    text: string;
+  } | null;
+  showSublevel20Card: boolean;
+  showToBeContinued: boolean;
+  showDiscardDebug: boolean;
+  discardAiEnabled: boolean;
+  hazardActive: boolean;
+  foreShadowBanner: string | null;
+  observationChoiceMade: boolean;
+  /** Mission 7 Part B (Sublevels -20 to -30) */
+  partBActive?: boolean;
+  showSublevel20IntroCard?: boolean;
+  showSublevel30Card?: boolean;
+  showPartBTbc?: boolean;
+  rosaStatus?: 'waiting' | 'calmed' | 'following' | 'at_lift' | 'knocked_out';
+  rosaCalmed?: boolean;
+  rosaHurt?: boolean;
+  rosaCrouchCalmProgress?: number;
+  rosaToast?: string | null;
+  activePodNote?: {
+    subjectCode: string;
+    status: 'empty' | 'cracked' | 'sealed';
+    note: string;
+  } | null;
+  archivePylonsLit?: number;
+  archivePylonsTotal?: number;
+  finalLogPlaying?: boolean;
+  finalLogLine?: {
+    speaker: 'GENESIS' | 'PHONIX';
+    code?: string;
+    text: string;
+  } | null;
+  showAllPodNotes?: boolean;
+  vesselRevealed?: boolean;
+  partBLogsFound?: number;
+  partBLogsTotal?: number;
+  /** Mission 7 Part C (Hollow, The Touch, Ascent Shaft & Rooftop ending) */
+  partCActive?: boolean;
+  hollowVisible?: boolean;
+  hollowPhase?: 'intro' | 'phase1' | 'phase2' | 'phase3' | 'calmed' | 'safe';
+  hollowAgitation?: number;
+  hollowAgitationMax?: number;
+  hollowHintToast?: string | null;
+  hollowPrompt?: string | null;
+  hollowCalmed?: boolean;
+  hollowHoldProgress?: number;
+  hollowPlateStates?: { shoulder: boolean; back: boolean; arm: boolean };
+  touchCutsceneActive?: boolean;
+  touchMemoryIndex?: number;
+  touchMemoryTitle?: string | null;
+  touchMemoryCaption?: string | null;
+  touchSubtitle?: { speaker: 'PHONIX' | 'HOLLOW'; text: string } | null;
+  ascentActive?: boolean;
+  ascentProgress?: number;
+  postMissionSafe?: boolean;
+  rooftopEndingActive?: boolean;
+  rooftopEndingStage?: 'mark' | 'summary' | 'm8_title' | 'tbc';
+  mission7CompleteSummary?: {
+    elapsedSeconds: number;
+    discardsCalmed: number;
+    discardsKnockedOut: number;
+    logsFound: number;
+    logsTotal: number;
+    rosaCalmed: boolean;
+    discardsHarmed: 'none';
+  } | null;
+  showMission8TitleCard?: boolean;
+  showPartCTbc?: boolean;
+}
 
 export interface Act2MissionSummary {
   id: Act2MissionId;
@@ -816,6 +1277,13 @@ export interface Act2Telemetry {
   hideoutStationPrompt: { station: HideoutStationId; label: string } | null;
   nearbyBuildings: MinimapBuildingRect[];
   interludeComingSoon: boolean;
+  vaultFragments?: VaultFragmentId[];
+  vaultUnlocked?: boolean;
+  bossOrder?: BossOrderEntry[];
+  showTutorialPrompts?: boolean;
+  toneCounts?: ToneCounts;
+  markSightingsCount?: number;
+  nest?: NestTelemetry;
 }
 
 export interface PlayerTelemetry {
@@ -857,10 +1325,16 @@ export interface PlayerTelemetry {
   mission: MissionTelemetry;
   act2: Act2Telemetry;
   heroPowers: HeroPowerSlotState[];
+  allHeroPowers?: HeroPowerSlotState[];
+  equippedLoadout?: (HeroPowerId | null)[];
+  ember?: EmberRebirthTelemetry;
+  sungaze?: SungazeTelemetry;
   heroChoices: Record<string, 'spared' | 'absorbed'>;
   sparedAllies: string[];
   cameraComfort?: CameraComfortSettings;
   cameraDebug?: CameraDebugTelemetry;
+  skywayDebug?: SkywayDebugTelemetry;
+  worldPlanDebug?: WorldPlanDebugTelemetry;
 }
 
 export interface ColliderBox {
@@ -874,6 +1348,14 @@ export interface ColliderBox {
   /** Whether the third-person camera raycast collides with this box */
   blockCamera?: boolean;
   tag?: string;
+  /** Optional oriented box parameters (rotation around Y axis). */
+  yaw?: number;
+  cx?: number;
+  cz?: number;
+  halfW?: number;
+  halfD?: number;
+  /** Exclude from findGroundHeight (e.g. thin flying-only cables). */
+  ignoreForGround?: boolean;
 }
 
 export interface InputState {
@@ -893,6 +1375,7 @@ export interface DamageEvent {
   hitPoint: { x: number; y: number; z: number };
   direction: { x: number; y: number; z: number };
   chainDepth: number;
+  isHeavyBreak?: boolean;
 }
 
 export interface DamageableTarget {

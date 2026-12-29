@@ -51,10 +51,12 @@ import {
 import {
   AbilityId,
   Act2MissionId,
+  BossOrderEntry,
   CameraComfortSettings,
   CharacterExpression,
   CharacterQualityLevel,
   DestructionLevel,
+  DialogueTone,
   EmoteId,
   GraphicsQualityPreference,
   HeroId,
@@ -63,6 +65,8 @@ import {
   PlayerCustomization,
   PlayerTelemetry,
   ShadowsOverride,
+  ToneCounts,
+  VaultFragmentId,
   UpgradeId,
   WeatherOverride,
 } from './game/types';
@@ -358,16 +362,23 @@ const INITIAL_TELEMETRY: PlayerTelemetry = {
     nearbyBuildings: [],
     interludeComingSoon: false,
   },
-  heroPowers: HERO_POWER_DEFS.map((def) => ({
-    slot: def.slot,
+  heroPowers: HERO_POWER_DEFS.slice(0, 4).map((def) => ({
+    slot: def.defaultSlot,
     heroId: def.heroId,
     powerId: def.powerId,
-    name: def.name,
+    name: def.spareName,
+    spareName: def.spareName,
+    absorbName: def.absorbName,
     unlocked: false,
+    equipped: false,
     variant: 'none',
-    cooldown: def.cooldown,
+    cooldown: def.spareCooldown,
     cooldownRemaining: 0,
-    description: def.resonanceDesc,
+    callInCooldown: def.callInCooldown,
+    callInCooldownRemaining: 0,
+    canCallIn: false,
+    callInLine: def.callInLine,
+    description: def.spareDesc,
   })),
   heroChoices: {},
   sparedAllies: [],
@@ -385,7 +396,14 @@ export default function App() {
   const shell = useAppShellState(telemetryStore);
 
   const [controlsExpanded, setControlsExpanded] = useState(false);
-  const [showPerfCounter, setShowPerfCounter] = useState(true);
+  const [showPerfCounter, setShowPerfCounter] = useState(false);
+  const [hudHidden, setHudHidden] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('phonix_hud_hidden') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [mapOpen, setMapOpen] = useState(false);
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [pauseOpen, setPauseOpen] = useState(false);
@@ -469,6 +487,24 @@ export default function App() {
       if (e.code === 'F3' && !e.repeat) {
         e.preventDefault();
         setShowPerfCounter((prev) => !prev);
+      } else if (
+        e.code === 'KeyU' &&
+        !e.repeat &&
+        mode !== 'title' &&
+        mode !== 'story_transition' &&
+        !pauseOpenRef.current &&
+        !devMenuOpenRef.current
+      ) {
+        e.preventDefault();
+        setHudHidden((prev) => {
+          const next = !prev;
+          try {
+            window.localStorage.setItem('phonix_hud_hidden', next ? '1' : '0');
+          } catch {
+            // ignore storage errors
+          }
+          return next;
+        });
       } else if (
         e.code === 'KeyH' &&
         !e.repeat &&
@@ -694,6 +730,13 @@ export default function App() {
 
   const handleFastTravelHouse = useCallback((houseId: string) => {
     const ok = engineRef.current?.fastTravelToHouse(houseId);
+    if (ok) {
+      setMapOpen(false);
+    }
+  }, []);
+
+  const handleFastTravelNest = useCallback(() => {
+    const ok = engineRef.current?.fastTravelToNest();
     if (ok) {
       setMapOpen(false);
     }
@@ -987,8 +1030,56 @@ export default function App() {
     setSaveRev((r) => r + 1);
   }, []);
 
+  const handleCompleteMission6ToCity = useCallback(() => {
+    setControlsExpanded(false);
+    setMapOpen(false);
+    setCustomizeOpen(false);
+    setPauseOpen(false);
+    engineRef.current?.completeMission6ToCity();
+    setSaveRev((r) => r + 1);
+  }, []);
+
   const handleTriggerHeroPower = useCallback((slot: number) => {
     engineRef.current?.triggerHeroPowerSlot(slot);
+  }, []);
+
+  const handleTriggerHeroCallIn = useCallback((slot: number) => {
+    engineRef.current?.triggerHeroCallIn(slot);
+  }, []);
+
+  const handleAssignLoadoutSlot = useCallback(
+    (slotIndex: number, powerId: import('./game/types').HeroPowerId | null) => {
+      engineRef.current?.equipLoadoutSlot(slotIndex, powerId);
+      setSaveRev((r) => r + 1);
+    },
+    [],
+  );
+
+  const handleDevFillEmberGauge = useCallback(() => {
+    engineRef.current?.devFillEmberGauge();
+  }, []);
+  const handleDevEmptyEmberGauge = useCallback(() => {
+    engineRef.current?.devEmptyEmberGauge();
+  }, []);
+  const handleDevAdjustEmberSegments = useCallback((delta: number) => {
+    engineRef.current?.devAdjustEmberSegments(delta);
+  }, []);
+  const handleDevSetBurnout = useCallback((active: boolean) => {
+    engineRef.current?.devSetBurnout(active);
+  }, []);
+  const handleDevTriggerAshed = useCallback(() => {
+    setDevMenuOpen(false);
+    engineRef.current?.triggerAshed();
+  }, []);
+  const handleDevToggleRebirthUnbound = useCallback(() => {
+    engineRef.current?.devToggleRebirthUnbound();
+  }, []);
+  const handleDevTriggerIgniteInstant = useCallback(() => {
+    setDevMenuOpen(false);
+    engineRef.current?.devTriggerIgniteInstant();
+  }, []);
+  const handleDevToggleDevFusions = useCallback(() => {
+    engineRef.current?.devToggleDevFusions();
   }, []);
 
   const handleDevSetHeroChoice = useCallback(
@@ -998,6 +1089,177 @@ export default function App() {
     },
     [],
   );
+
+  const handleSelectDialogueTone = useCallback((tone: DialogueTone) => {
+    engineRef.current?.selectDialogueTone(tone);
+  }, []);
+
+  const handleSelectConfessionChoice = useCallback(
+    (choice: import('./game/types').HaleConfessionChoice) => {
+      engineRef.current?.selectConfessionChoice(choice);
+    },
+    [],
+  );
+
+  const handleWatchBroadcast = useCallback((broadcastId: string) => {
+    engineRef.current?.watchNestBroadcast(broadcastId);
+  }, []);
+
+  const handleDevTriggerConfessionNow = useCallback(() => {
+    engineRef.current?.devTriggerConfessionNow();
+  }, []);
+
+  const handleDevTriggerConfessionChoice = useCallback(
+    (choice: import('./game/types').HaleConfessionChoice) => {
+      engineRef.current?.devTriggerConfessionChoice(choice);
+    },
+    [],
+  );
+
+  const handleDevSetNestTimeOfDay = useCallback((t: number) => {
+    engineRef.current?.devSetNestTimeOfDay(t);
+  }, []);
+
+  const handleDevToggleNestDayCycle = useCallback(() => {
+    engineRef.current?.devToggleNestDayCycle();
+  }, []);
+
+  const handleDevUnlockAllNestSpaces = useCallback(() => {
+    engineRef.current?.devUnlockAllNestSpaces();
+  }, []);
+
+  const handleDevReplayBroadcast = useCallback((broadcastId: string) => {
+    engineRef.current?.devReplayNestBroadcast(broadcastId);
+  }, []);
+
+  const handleToggleTutorialPrompts = useCallback((show: boolean) => {
+    engineRef.current?.setShowTutorialPrompts(show);
+  }, []);
+
+  const handleDismissConfessionComingSoon = useCallback(() => {
+    engineRef.current?.dismissConfessionComingSoon();
+  }, []);
+
+  const handleDismissVaultComingSoon = useCallback(() => {
+    engineRef.current?.dismissVaultComingSoon();
+  }, []);
+
+  const handleExitVault = useCallback(() => {
+    engineRef.current?.exitTheVault();
+  }, []);
+
+  const handleDevJumpToVaultSublevel = useCallback(
+    (sub: -10 | -12 | -14 | -15 | -16 | -17 | -18 | -19 | -20) => {
+      engineRef.current?.devJumpToVaultSublevel(sub);
+    },
+    [],
+  );
+
+  const handleDevSpawnTrainingYardDiscard = useCallback(
+    (kind: import('./game/types').VaultDiscardKind) => {
+      engineRef.current?.devSpawnTrainingYardDiscard(kind);
+    },
+    [],
+  );
+
+  const handleDevToggleVaultDiscardAi = useCallback(() => {
+    engineRef.current?.devToggleVaultDiscardAi();
+  }, []);
+
+  const handleDevToggleVaultDiscardDebug = useCallback(() => {
+    engineRef.current?.devToggleVaultDiscardDebug();
+  }, []);
+
+  const handleDevToggleVaultNoiseMeter = useCallback(() => {
+    engineRef.current?.devToggleVaultNoiseMeter();
+  }, []);
+
+  const handleDevGiveOrRemoveVaultLogs = useCallback((giveAll: boolean) => {
+    engineRef.current?.devGiveOrRemoveVaultLogs(giveAll);
+  }, []);
+
+  const handleDevCalmAllVaultDiscards = useCallback(() => {
+    engineRef.current?.devCalmAllVaultDiscards();
+  }, []);
+
+  const handleDevKnockOutAllVaultDiscards = useCallback(() => {
+    engineRef.current?.devKnockOutAllVaultDiscards();
+  }, []);
+
+  const handleDevPlayVaultFinalLog = useCallback(() => {
+    engineRef.current?.devPlayVaultFinalLog();
+  }, []);
+
+  const handleDevToggleVaultRosaState = useCallback(() => {
+    engineRef.current?.devToggleVaultRosaState();
+  }, []);
+
+  const handleDevToggleVaultShowAllPodNotes = useCallback(() => {
+    engineRef.current?.devToggleVaultShowAllPodNotes();
+  }, []);
+
+  const handleDevSetKaiChoice = useCallback((outcome: 'spared' | 'absorbed') => {
+    engineRef.current?.devSetKaiChoice(outcome);
+    setSaveRev((r) => r + 1);
+  }, []);
+
+  const handleDevSetToneCounts = useCallback((counts: ToneCounts) => {
+    engineRef.current?.devSetToneCounts(counts);
+  }, []);
+
+  const handleDevResetTutorialPrompts = useCallback(() => {
+    engineRef.current?.devResetTutorialPrompts();
+  }, []);
+
+  const handleDevSetBossOrder = useCallback((order: BossOrderEntry[]) => {
+    engineRef.current?.devSetBossOrder(order);
+    setSaveRev((r) => r + 1);
+  }, []);
+
+  const handleDevToggleVaultFragment = useCallback((fragmentId: VaultFragmentId) => {
+    engineRef.current?.devToggleVaultFragment(fragmentId);
+    setSaveRev((r) => r + 1);
+  }, []);
+
+  const handleDevTriggerMarkSightingNow = useCallback(() => {
+    engineRef.current?.devTriggerMarkSightingNow();
+  }, []);
+
+  const handleCutKaiChoiceString = useCallback((index: number) => {
+    engineRef.current?.cutKaiChoiceString(index);
+  }, []);
+
+  const handleDevTriggerChoiceMoment = useCallback((hero: 'drake' | 'emily' | 'kai' | 'brian') => {
+    engineRef.current?.devTriggerChoiceMoment(hero);
+    setSaveRev((r) => r + 1);
+  }, []);
+
+  const handleDevTriggerForeshadow = useCallback(
+    (mission: 'm3' | 'm4' | 'm5' | 'm6', level: 1 | 2 | 3 | 4) => {
+      engineRef.current?.devTriggerForeshadow(mission, level);
+    },
+    [],
+  );
+
+  const handleDevJumpToFakeHale = useCallback(() => {
+    engineRef.current?.devJumpToFakeHale();
+  }, []);
+
+  const handleDevFightBossWithPrevious = useCallback(
+    (boss: 'drake' | 'emily' | 'kai' | 'brian', prevHero: HeroId | null, prevOutcome: 'spared' | 'absorbed') => {
+      engineRef.current?.devFightBossWithPrevious(boss, prevHero, prevOutcome);
+    },
+    [],
+  );
+
+  const handleDevUnlockBrianPower = useCallback((outcome: 'spared' | 'absorbed') => {
+    engineRef.current?.devUnlockBrianPower(outcome);
+    setSaveRev((r) => r + 1);
+  }, []);
+
+  const handleDevTriggerSonicBoom = useCallback(() => {
+    engineRef.current?.devTriggerSonicBoom();
+  }, []);
 
   const handleDevJump = useCallback((target: DevJumpTargetId) => {
     setControlsExpanded(false);
@@ -1014,6 +1276,140 @@ export default function App() {
   const handleDevUnlockAllPowers = useCallback(() => {
     engineRef.current?.devUnlockAllPowers();
     setSaveRev((r) => r + 1);
+  }, []);
+
+  const handleDevToggleShowHitboxes = useCallback(() => {
+    engineRef.current?.devToggleShowHitboxes();
+  }, []);
+
+  const handleDevUnlockAllMoves = useCallback(() => {
+    engineRef.current?.devUnlockAllMoves();
+  }, []);
+
+  const handleDevToggleInfiniteHeat = useCallback(() => {
+    engineRef.current?.devToggleInfiniteHeat();
+  }, []);
+
+  const handleDevInstantOverheat = useCallback(() => {
+    engineRef.current?.devInstantOverheat();
+  }, []);
+
+  const handleDevTriggerDaybreak = useCallback(() => {
+    engineRef.current?.devTriggerDaybreak();
+  }, []);
+
+  const handleDevToggleSungazeForm = useCallback(
+    (form: 'sungaze_pinpoint' | 'sungaze_sunbeam' | 'sungaze_daybreak') => {
+      engineRef.current?.devToggleSungazeForm(form);
+    },
+    [],
+  );
+
+  const handleDevToggleShowHeatValues = useCallback(() => {
+    engineRef.current?.devToggleShowHeatValues();
+  }, []);
+
+  const handleDevToggleShowCollision = useCallback(() => {
+    engineRef.current?.devToggleShowCollision();
+  }, []);
+
+  const handleDevRunSkywayValidator = useCallback(() => {
+    engineRef.current?.devRunSkywayValidator();
+  }, []);
+
+  const handleDevTeleportSkywaySegment = useCallback((index: number) => {
+    engineRef.current?.devTeleportSkywaySegment(index);
+  }, []);
+
+  const handleDevTeleportSkywayBridgeMiddle = useCallback(() => {
+    engineRef.current?.devTeleportSkywayBridgeMiddle();
+  }, []);
+
+  const handleDevRunSkywayFallTest = useCallback(() => {
+    engineRef.current?.devRunSkywayFallTest();
+  }, []);
+
+  const handleDevSetTrafficDensity = useCallback((density: number) => {
+    engineRef.current?.devSetTrafficDensity(density);
+  }, []);
+
+  const handleDevToggleWorldPlanOverlay = useCallback(() => {
+    engineRef.current?.devToggleWorldPlanOverlay();
+  }, []);
+
+  const handleDevRunWorldValidator = useCallback(() => {
+    engineRef.current?.devRunWorldValidator();
+  }, []);
+
+  const handleDevJumpToVaultRoom = useCallback((roomId: import('./game/world/TheVaultBuilder').VaultSkeletonRoomId) => {
+    engineRef.current?.devJumpToVaultRoom(roomId);
+  }, []);
+
+  const handleDismissMission7RooftopEnding = useCallback(() => {
+    engineRef.current?.dismissMission7RooftopEnding();
+  }, []);
+
+  const handleDevStartMission7PartC = useCallback((phase?: 'chamber' | 'phase1' | 'phase2' | 'phase3' | 'touch' | 'ascent') => {
+    engineRef.current?.devStartMission7PartC(phase ?? 'chamber');
+  }, []);
+
+  const handleDevStartMission7RooftopEnding = useCallback(() => {
+    engineRef.current?.startMission7RooftopEnding();
+  }, []);
+
+  const handleDevSetHollowAgitation = useCallback((value: number) => {
+    engineRef.current?.devSetHollowAgitation(value);
+  }, []);
+
+  const handleDevToggleRosaCalmed = useCallback(() => {
+    engineRef.current?.devToggleRosaCalmed();
+  }, []);
+
+  const handleDevSetHaleConfession = useCallback((choice: import('./game/types').HaleConfessionChoice | null) => {
+    engineRef.current?.devSetHaleConfession(choice);
+  }, []);
+
+  const handleDevSetHeroChoiceForTest = useCallback(
+    (heroId: 'drake' | 'emily' | 'kai' | 'brian', outcome: 'spared' | 'absorbed') => {
+      engineRef.current?.devSetHeroChoiceForTest(heroId, outcome);
+    },
+    [],
+  );
+
+  const handleDevToggleUndergroundOverlay = useCallback(() => {
+    engineRef.current?.devToggleUndergroundOverlay();
+  }, []);
+
+  const handleDevToggleUnlockSealedDoors = useCallback(() => {
+    engineRef.current?.devToggleUnlockSealedDoors();
+  }, []);
+
+  const handleDevToggleRooftopRain = useCallback(() => {
+    engineRef.current?.devToggleRooftopRain();
+  }, []);
+
+  const handleDevToggleMission8Storm = useCallback(() => {
+    engineRef.current?.devToggleMission8Storm();
+  }, []);
+
+  const handleDevTeleportServiceAnnex = useCallback(() => {
+    engineRef.current?.devTeleportServiceAnnex();
+  }, []);
+
+  const handleDevTeleportCampusAnnexRoof = useCallback(() => {
+    engineRef.current?.devTeleportCampusAnnexRoof();
+  }, []);
+
+  const handleDevTeleportFoundersLanding = useCallback(() => {
+    engineRef.current?.devTeleportFoundersLanding();
+  }, []);
+
+  const handleDevTeleportArenaTunnel = useCallback(() => {
+    engineRef.current?.devTeleportArenaTunnel();
+  }, []);
+
+  const handleDevTeleportAscentShaft = useCallback(() => {
+    engineRef.current?.devTeleportAscentShaft();
   }, []);
 
   const handleAdvanceDialogue = useCallback(() => {
@@ -1141,6 +1537,18 @@ export default function App() {
           store={telemetryStore}
           controlsExpanded={controlsExpanded}
           showPerfCounter={showPerfCounter}
+          hudHidden={hudHidden}
+          onToggleHudHidden={() => {
+            setHudHidden((prev) => {
+              const next = !prev;
+              try {
+                window.localStorage.setItem('phonix_hud_hidden', next ? '1' : '0');
+              } catch {
+                // ignore storage errors
+              }
+              return next;
+            });
+          }}
           isFullscreen={isFullscreen}
           fullscreenSupported={fullscreenSupported}
           onToggleControls={handleToggleControls}
@@ -1169,6 +1577,14 @@ export default function App() {
           onSetWeatherOverride={handleSetWeatherOverride}
           onUseMedkit={handleUseMedkit}
           onTriggerHeroPower={handleTriggerHeroPower}
+          onTriggerHeroCallIn={handleTriggerHeroCallIn}
+          onAssignLoadoutSlot={handleAssignLoadoutSlot}
+          onSelectDialogueTone={handleSelectDialogueTone}
+          onSelectConfessionChoice={handleSelectConfessionChoice}
+          onDismissConfessionComingSoon={handleDismissConfessionComingSoon}
+          onDismissVaultComingSoon={handleDismissVaultComingSoon}
+          onExitVault={handleExitVault}
+          onDismissMission7RooftopEnding={handleDismissMission7RooftopEnding}
         />
       )}
 
@@ -1200,7 +1616,10 @@ export default function App() {
         !isStoryTransition &&
         !pauseOpen &&
         shell.hasBossChoice && (
-          <LiveBossChoiceOverlay store={telemetryStore} />
+          <LiveBossChoiceOverlay
+            store={telemetryStore}
+            onCutString={handleCutKaiChoiceString}
+          />
         )}
 
       {/* Mission Complete -> Story Transition / Open World */}
@@ -1216,6 +1635,7 @@ export default function App() {
             onCompleteMission3ToCity={handleCompleteMission3ToCity}
             onCompleteMission4ToCity={handleCompleteMission4ToCity}
             onCompleteMission5ToCity={handleCompleteMission5ToCity}
+            onCompleteMission6ToCity={handleCompleteMission6ToCity}
             onReturnToTitle={handleReturnToTitle}
           />
         )}
@@ -1278,6 +1698,7 @@ export default function App() {
           onUpdateCameraComfort={handleUpdateCameraComfort}
           onToggleReducedMotion={handleToggleReducedMotion}
           onToggleMute={handleToggleMute}
+          onToggleTutorialPrompts={handleToggleTutorialPrompts}
           onQuitToTitle={handleReturnToTitle}
         />
       )}
@@ -1290,12 +1711,80 @@ export default function App() {
           onJumpTo={handleDevJump}
           onToggleInvincibility={handleDevToggleInvincible}
           onUnlockAllPowers={handleDevUnlockAllPowers}
+          onToggleShowHitboxes={handleDevToggleShowHitboxes}
+          onUnlockAllMoves={handleDevUnlockAllMoves}
           onAddEmbers={handleDevAddEmbers}
           onCollectAllFiles={handleDevCollectAllFiles}
           onToggleAct2Complete={handleDevToggleAct2Complete}
           onSetHeroChoice={handleDevSetHeroChoice}
           onOpenShowroom={handleOpenShowroom}
           onUpdateCameraDebug={handleUpdateCameraDebug}
+          onFillEmberGauge={handleDevFillEmberGauge}
+          onEmptyEmberGauge={handleDevEmptyEmberGauge}
+          onAdjustEmberSegments={handleDevAdjustEmberSegments}
+          onSetBurnout={handleDevSetBurnout}
+          onTriggerAshed={handleDevTriggerAshed}
+          onToggleRebirthUnbound={handleDevToggleRebirthUnbound}
+          onTriggerIgniteInstant={handleDevTriggerIgniteInstant}
+          onToggleDevFusions={handleDevToggleDevFusions}
+          onSetToneCounts={handleDevSetToneCounts}
+          onResetTutorialPrompts={handleDevResetTutorialPrompts}
+          onSetBossOrder={handleDevSetBossOrder}
+          onToggleVaultFragment={handleDevToggleVaultFragment}
+          onTriggerMarkSightingNow={handleDevTriggerMarkSightingNow}
+          onTriggerChoiceMoment={handleDevTriggerChoiceMoment}
+          onTriggerForeshadow={handleDevTriggerForeshadow}
+          onJumpToFakeHale={handleDevJumpToFakeHale}
+          onFightBossWithPrevious={handleDevFightBossWithPrevious}
+          onUnlockBrianPower={handleDevUnlockBrianPower}
+          onTriggerSonicBoom={handleDevTriggerSonicBoom}
+          onToggleInfiniteHeat={handleDevToggleInfiniteHeat}
+          onInstantOverheat={handleDevInstantOverheat}
+          onTriggerDaybreak={handleDevTriggerDaybreak}
+          onToggleSungazeForm={handleDevToggleSungazeForm}
+          onToggleShowHeatValues={handleDevToggleShowHeatValues}
+          onToggleShowCollision={handleDevToggleShowCollision}
+          onRunSkywayValidator={handleDevRunSkywayValidator}
+          onTeleportSkywaySegment={handleDevTeleportSkywaySegment}
+          onTeleportSkywayBridgeMiddle={handleDevTeleportSkywayBridgeMiddle}
+          onRunSkywayFallTest={handleDevRunSkywayFallTest}
+          onSetTrafficDensity={handleDevSetTrafficDensity}
+          onToggleWorldPlanOverlay={handleDevToggleWorldPlanOverlay}
+          onRunWorldValidator={handleDevRunWorldValidator}
+          onJumpToVaultRoom={handleDevJumpToVaultRoom}
+          onToggleUndergroundOverlay={handleDevToggleUndergroundOverlay}
+          onToggleUnlockSealedDoors={handleDevToggleUnlockSealedDoors}
+          onToggleRooftopRain={handleDevToggleRooftopRain}
+          onToggleMission8Storm={handleDevToggleMission8Storm}
+          onTeleportServiceAnnex={handleDevTeleportServiceAnnex}
+          onTeleportCampusAnnexRoof={handleDevTeleportCampusAnnexRoof}
+          onTeleportFoundersLanding={handleDevTeleportFoundersLanding}
+          onTeleportArenaTunnel={handleDevTeleportArenaTunnel}
+          onTeleportAscentShaft={handleDevTeleportAscentShaft}
+          onTriggerConfessionNow={handleDevTriggerConfessionNow}
+          onTriggerConfessionChoice={handleDevTriggerConfessionChoice}
+          onSetNestTimeOfDay={handleDevSetNestTimeOfDay}
+          onToggleNestDayCycle={handleDevToggleNestDayCycle}
+          onUnlockAllNestSpaces={handleDevUnlockAllNestSpaces}
+          onReplayBroadcast={handleDevReplayBroadcast}
+          onJumpToVaultSublevel={handleDevJumpToVaultSublevel}
+          onSpawnTrainingYardDiscard={handleDevSpawnTrainingYardDiscard}
+          onToggleVaultDiscardAi={handleDevToggleVaultDiscardAi}
+          onToggleVaultDiscardDebug={handleDevToggleVaultDiscardDebug}
+          onToggleVaultNoiseMeter={handleDevToggleVaultNoiseMeter}
+          onGiveOrRemoveVaultLogs={handleDevGiveOrRemoveVaultLogs}
+          onCalmAllVaultDiscards={handleDevCalmAllVaultDiscards}
+          onKnockOutAllVaultDiscards={handleDevKnockOutAllVaultDiscards}
+          onPlayVaultFinalLog={handleDevPlayVaultFinalLog}
+          onToggleVaultRosaState={handleDevToggleVaultRosaState}
+          onToggleVaultShowAllPodNotes={handleDevToggleVaultShowAllPodNotes}
+          onSetKaiChoice={handleDevSetKaiChoice}
+          onStartMission7PartC={handleDevStartMission7PartC}
+          onStartMission7RooftopEnding={handleDevStartMission7RooftopEnding}
+          onSetHollowAgitation={handleDevSetHollowAgitation}
+          onToggleRosaCalmed={handleDevToggleRosaCalmed}
+          onSetHaleConfession={handleDevSetHaleConfession}
+          onSetHeroChoiceForTest={handleDevSetHeroChoiceForTest}
           onClose={handleCloseDevMenu}
         />
       )}
@@ -1308,7 +1797,7 @@ export default function App() {
         />
       )}
 
-      {/* Hale's Hideout Interactive Station Modal */}
+      {/* THE NEST Interactive Station Modal */}
       {!initError && shell.mode === 'hales_hideout' && (
         <LiveHideoutOverlayModal
           store={telemetryStore}
@@ -1318,6 +1807,8 @@ export default function App() {
           onLaunchAct2Mission={handleLaunchAct2Mission}
           onPurchaseUpgrade={handlePurchaseUpgrade}
           onToggleRevealFiles={handleToggleRevealFiles}
+          onAssignLoadoutSlot={handleAssignLoadoutSlot}
+          onWatchBroadcast={handleWatchBroadcast}
         />
       )}
 
@@ -1357,6 +1848,7 @@ export default function App() {
           onClose={handleCloseMap}
           onFastTravel={handleFastTravel}
           onFastTravelHouse={handleFastTravelHouse}
+          onFastTravelNest={handleFastTravelNest}
           onSetActiveHome={handleSetActiveHome}
           onAdvanceTime={handleAdvanceTime}
           onSetNightModeOverride={handleSetNightModeOverride}

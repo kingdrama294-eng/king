@@ -207,6 +207,9 @@ export class PlayerCharacter {
   private readonly electricArcMat: THREE.LineBasicMaterial;
   private readonly electricArcPositions: Float32Array;
   private readonly electricLight: THREE.PointLight;
+  private readonly burnoutCracksGroup = new THREE.Group();
+  private readonly burnoutCrackMat: THREE.MeshBasicMaterial;
+  private burnoutActive = false;
 
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
@@ -245,6 +248,8 @@ export class PlayerCharacter {
   private divePitchOverride: number | null = null;
   private lieFlatPose = false;
   private ashAmount = 0;
+  private fistGlowLevel = 0;
+  private fistGlowColorHex = 0xff6a00;
 
   constructor(
     initialCustomization?: PlayerCustomization,
@@ -694,6 +699,35 @@ export class PlayerCharacter {
       cuffGeo,
       rightHandGeo,
     );
+
+    // Burnout glowing ember cracks (hidden unless Burnout is active)
+    this.burnoutCrackMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xff5a00,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    const crackGeo = this.trackGeo(new THREE.BoxGeometry(0.024, 0.34, 0.024));
+    const crackSpecs: [number, number, number, number, number, number][] = [
+      [0, 0.14, 0.14, 0.2, 0, 0.42],
+      [-0.08, 0.04, 0.14, 0.1, 0, -0.58],
+      [0.09, -0.02, 0.135, -0.1, 0, 0.65],
+      [0, 0.08, -0.145, -0.1, 0, -0.35],
+      [-0.07, -0.08, -0.14, 0.1, 0, 0.5],
+      [0.08, 0.14, -0.135, 0.0, 0, -0.62],
+    ];
+    for (let i = 0; i < crackSpecs.length; i++) {
+      const [cx, cy, cz, rx, ry, rz] = crackSpecs[i];
+      const crack = new THREE.Mesh(crackGeo, this.burnoutCrackMat);
+      crack.position.set(cx, cy, cz);
+      crack.rotation.set(rx, ry, rz);
+      this.burnoutCracksGroup.add(crack);
+    }
+    this.burnoutCracksGroup.visible = false;
+    this.torsoGroup.add(this.burnoutCracksGroup);
 
     // 5. Legs (Hip -> Knee + Pad -> Ankle/Big Chunky Boots)
     const thighGeo = this.trackGeo(buildFortniteThighGeometry());
@@ -1171,6 +1205,29 @@ export class PlayerCharacter {
     this.lieFlatPose = lieFlat;
   }
 
+  private sungazeEyeState: 'normal' | 'charging' | 'firing' | 'daybreak_flash' | 'overheat' = 'normal';
+  private sungazeEyeIntensity = 0;
+
+  public setSungazeEyeState(
+    state: 'normal' | 'charging' | 'firing' | 'daybreak_flash' | 'overheat',
+    intensity = 0,
+  ): void {
+    this.sungazeEyeState = state;
+    this.sungazeEyeIntensity = THREE.MathUtils.clamp(intensity, 0, 1);
+  }
+
+  public getEyeWorldPositions(outLeft: THREE.Vector3, outRight: THREE.Vector3): boolean {
+    this.root.updateMatrixWorld(true);
+    if (this.leftIrisMesh && this.rightIrisMesh) {
+      this.leftIrisMesh.getWorldPosition(outLeft);
+      this.rightIrisMesh.getWorldPosition(outRight);
+      return true;
+    }
+    outLeft.copy(this.root.position).add(new THREE.Vector3(-0.08, 1.56, 0.14));
+    outRight.copy(this.root.position).add(new THREE.Vector3(0.08, 1.56, 0.14));
+    return false;
+  }
+
   public setAshState(amount: number): void {
     const a = THREE.MathUtils.clamp(amount, 0, 1);
     if (Math.abs(a - this.ashAmount) < 0.005) return;
@@ -1191,6 +1248,16 @@ export class PlayerCharacter {
     if (a > 0.02) {
       this.matAccentGlow.color.lerp(_tmpAshTarget.setHex(ashGlow), a);
       this.matAccentGlow.emissive.lerp(_tmpAshTarget.setHex(0xff5500), Math.max(0, a - 0.5) * 0.4);
+    }
+  }
+
+  public setBurnoutState(active: boolean, elapsedSec = 0): void {
+    this.burnoutActive = active;
+    this.burnoutCracksGroup.visible = active;
+    if (active) {
+      const pulse = 0.62 + 0.34 * Math.sin(elapsedSec * 5.2);
+      this.burnoutCrackMat.opacity = pulse;
+      this.burnoutCrackMat.color.setHex(pulse > 0.8 ? 0xffaa33 : 0xff4500);
     }
   }
 
@@ -1362,7 +1429,15 @@ export class PlayerCharacter {
       this.mouthOpenMesh.scale.setScalar(openScale);
     }
 
-    const eyeScale = 1 + abilityGlowBoost * 0.18 + (isChannelingTk ? 0.12 : 0);
+    const sgBoost =
+      this.sungazeEyeState === 'daybreak_flash'
+        ? 0.55
+        : this.sungazeEyeState === 'firing'
+          ? 0.32
+          : this.sungazeEyeState === 'charging'
+            ? 0.12 + this.sungazeEyeIntensity * 0.28
+            : 0;
+    const eyeScale = 1 + abilityGlowBoost * 0.18 + (isChannelingTk ? 0.12 : 0) + sgBoost;
     this.leftIrisMesh.scale.setScalar(eyeScale);
     this.rightIrisMesh.scale.setScalar(eyeScale);
   }
@@ -1702,8 +1777,32 @@ export class PlayerCharacter {
 
     this.matAccentGlow.color.copy(_activeAccentColor);
     this.matAccentGlow.emissive.copy(_activeAccentColor);
-    this.matAccentGlow.emissiveIntensity = 0.52 + abilityPowerGlow * 1.25;
-    this.eyeGlowMat.color.copy(_activeAccentColor);
+    let chestBoost = abilityPowerGlow * 1.25;
+    if (this.sungazeEyeState === 'daybreak_flash') {
+      this.eyeGlowMat.color.setHex(0xffffff);
+      chestBoost = Math.max(chestBoost, 3.2);
+      this.matAccentGlow.emissive.setHex(0xfff7d6);
+    } else if (this.sungazeEyeState === 'charging') {
+      const t = this.sungazeEyeIntensity;
+      this.eyeGlowMat.color.setRGB(
+        1.0,
+        THREE.MathUtils.lerp(0.55, 0.97, t),
+        THREE.MathUtils.lerp(0.1, 0.86, t),
+      );
+      chestBoost = Math.max(chestBoost, 1.0 + t * 1.8);
+      if (t > 0.35) {
+        this.matAccentGlow.emissive.setHex(0xffd27d);
+      }
+    } else if (this.sungazeEyeState === 'firing') {
+      this.eyeGlowMat.color.setHex(0xfff3c4);
+      chestBoost = Math.max(chestBoost, 1.45);
+    } else if (this.sungazeEyeState === 'overheat') {
+      this.eyeGlowMat.color.setHex(0x7c2d12);
+    } else {
+      // Ember-orange eyes normally (canon Sungaze idle look)
+      this.eyeGlowMat.color.setHex(0xff6b1a);
+    }
+    this.matAccentGlow.emissiveIntensity = 0.52 + chestBoost;
 
     // Flight Aura + Wind Ribbons
     const targetFlightAura = isFlying ? (isFastFlight ? 0.22 : 0.1) : 0;
@@ -1790,7 +1889,16 @@ export class PlayerCharacter {
       }
     }
 
-    if (lightningTimer > 0 || lightningForce > 0.02) {
+    if (this.fistGlowLevel > 0.02) {
+      this.handAuraMat.color.setHex(this.fistGlowColorHex);
+      this.leftHandAuraMat.color.setHex(0xffaa22);
+      const op = Math.min(0.98, 0.35 + this.fistGlowLevel * 0.65);
+      this.handAuraMat.opacity = op;
+      this.leftHandAuraMat.opacity = op * 0.85;
+      const pulse = 1.05 + this.fistGlowLevel * 0.9 + Math.sin(this.idleTime * 34) * 0.22;
+      this.handAuraMesh.scale.setScalar(pulse);
+      this.leftHandAuraMesh.scale.setScalar(pulse * 0.9);
+    } else if (lightningTimer > 0 || lightningForce > 0.02) {
       _handGlowColor.setHex(0x7dd3fc);
       this.handAuraMat.color.copy(_handGlowColor);
       this.leftHandAuraMat.color.copy(_handGlowColor);
@@ -2134,6 +2242,11 @@ export class PlayerCharacter {
       }
       this.torsoGroup.rotation.x = 0.22 * swing;
     }
+  }
+
+  public setFistGlow(level: number, colorHex = 0xff6a00): void {
+    this.fistGlowLevel = Math.max(0, Math.min(1, level));
+    this.fistGlowColorHex = colorHex;
   }
 
   public dispose(): void {

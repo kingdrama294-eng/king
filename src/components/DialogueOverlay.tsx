@@ -4,6 +4,7 @@ import { DialogueLineState, DialogueSpeaker } from '../game/types';
 
 interface DialogueOverlayProps {
   dialogue: DialogueLineState;
+  commsIconOverride?: 'amber' | 'violet' | 'dark' | null;
   onAdvance: () => void;
 }
 
@@ -18,11 +19,23 @@ const SPEAKER_INITIALS: Record<DialogueSpeaker, string> = {
   DRAKE: 'D',
   ANCHOR: 'TV',
   PHONIX: 'P',
+  ROSA: 'R',
+  HOLLOW: 'H0',
 };
 
 const CHARS_PER_SEC = 48;
 
-export function DialogueOverlay({ dialogue, onAdvance }: DialogueOverlayProps) {
+const COMMS_ICON_COLORS: Record<'amber' | 'violet' | 'dark', string> = {
+  amber: '#f59e0b',
+  violet: '#a855f7',
+  dark: '#334155',
+};
+
+export function DialogueOverlay({
+  dialogue,
+  commsIconOverride,
+  onAdvance,
+}: DialogueOverlayProps) {
   const [visibleChars, setVisibleChars] = useState(0);
 
   useEffect(() => {
@@ -105,9 +118,26 @@ export function DialogueOverlay({ dialogue, onAdvance }: DialogueOverlayProps) {
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
                 <Radio
-                  className="h-3.5 w-3.5 shrink-0"
-                  style={{ color: accentColor }}
+                  className="h-3.5 w-3.5 shrink-0 transition-colors duration-300"
+                  style={{
+                    color: commsIconOverride
+                      ? COMMS_ICON_COLORS[commsIconOverride]
+                      : accentColor,
+                  }}
                 />
+                {commsIconOverride && (
+                  <span
+                    aria-hidden="true"
+                    className="h-1.5 w-1.5 shrink-0 rounded-full transition-colors duration-300"
+                    style={{
+                      backgroundColor: COMMS_ICON_COLORS[commsIconOverride],
+                      boxShadow:
+                        commsIconOverride === 'dark'
+                          ? 'none'
+                          : `0 0 6px ${COMMS_ICON_COLORS[commsIconOverride]}`,
+                    }}
+                  />
+                )}
                 <span
                   className="font-display text-xs font-bold tracking-wider uppercase"
                   style={{ color: accentColor }}

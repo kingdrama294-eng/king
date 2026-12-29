@@ -371,17 +371,17 @@ export class McfdEmergencyDirector {
       if (ev.kind === 'cat_in_tree') {
         const dTree = Math.hypot(playerPos.x - ev.x, playerPos.z - ev.z);
         if (dTree < 4.5 && playerPos.y >= ev.y - 0.5 && playerPos.y <= ev.y + 8.5) {
-          return 'E · Rescue Stranded Cat from Tree (+15 Embers)';
+          return 'E · Rescue Stranded Cat from Tree (+15 Kindling)';
         }
       } else if (ev.kind === 'car_tow') {
         const dCar = Math.hypot(playerPos.x - ev.carPos.x, playerPos.z - ev.carPos.z);
         if (dCar < 4.2 && Math.abs(playerPos.y - ev.carPos.y) < 3.0) {
-          return 'E · Jump-Start & Assist Breakdown (+15 Embers)';
+          return 'E · Jump-Start & Assist Breakdown (+15 Kindling)';
         }
       } else if (ev.kind === 'road_blockage') {
         const dBlk = Math.hypot(playerPos.x - ev.x, playerPos.z - ev.z);
         if (dBlk < 5.0 && Math.abs(playerPos.y - ev.y) < 3.5) {
-          return 'E · Clear Fallen Road Blockage (+15 Embers)';
+          return 'E · Clear Fallen Road Blockage (+15 Kindling)';
         }
       }
     }
@@ -397,7 +397,7 @@ export class McfdEmergencyDirector {
           this.resolveEventImmediately(ev, 'Rescued stranded cat & returned to owner');
           this.onAwardEmbers?.(15, 'MCFD Hero Assist · Cat Rescue');
           this.sound.playEventClear();
-          return 'CAT RESCUED · +15 Embers';
+          return 'CAT RESCUED · +15 Kindling';
         }
       } else if (ev.kind === 'car_tow') {
         const dCar = Math.hypot(playerPos.x - ev.carPos.x, playerPos.z - ev.carPos.z);
@@ -405,7 +405,7 @@ export class McfdEmergencyDirector {
           this.resolveEventImmediately(ev, 'Stalled vehicle jump-started');
           this.onAwardEmbers?.(15, 'MCFD Hero Assist · Roadside Aid');
           this.sound.playEventClear();
-          return 'VEHICLE JUMP-STARTED · +15 Embers';
+          return 'VEHICLE JUMP-STARTED · +15 Kindling';
         }
       } else if (ev.kind === 'road_blockage') {
         const dBlk = Math.hypot(playerPos.x - ev.x, playerPos.z - ev.z);
@@ -413,7 +413,7 @@ export class McfdEmergencyDirector {
           this.resolveEventImmediately(ev, 'Storm road blockage cleared');
           this.onAwardEmbers?.(15, 'MCFD Hero Assist · Road Cleared');
           this.sound.playHeavySlam(ev);
-          return 'ROAD BLOCKAGE CLEARED · +15 Embers';
+          return 'ROAD BLOCKAGE CLEARED · +15 Kindling';
         }
       }
     }
@@ -433,7 +433,7 @@ export class McfdEmergencyDirector {
         if (d <= radius + 3.2 && Math.abs(origin.y - ev.y) < 4.5) {
           this.resolveEventImmediately(ev, 'Blasted storm debris clear of lane');
           this.onAwardEmbers?.(15, 'MCFD Hero Assist · Debris Cleared');
-          return 'STORM DEBRIS CLEARED · +15 Embers';
+          return 'STORM DEBRIS CLEARED · +15 Kindling';
         }
       }
     }

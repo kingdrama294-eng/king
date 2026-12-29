@@ -103,12 +103,33 @@ export class PlayerController {
   private worldBounds: { minX: number; maxX: number; minZ: number; maxZ: number } =
     WORLD_COUNTRY_BOUNDS;
   private maxFlightAltitude = FLIGHT_MAX_ALTITUDE;
+  private softCeilingStartY = 700;
+  private softCeilingPull = 18.0;
+  private thinAirSpeedMult = 1.0;
+  private thinAirBoostMult = 1.0;
+  private softCeilingPullActive = 0;
   private externalWindX = 0;
   private externalWindZ = 0;
+  public externalMoveSpeedMult = 1.0;
 
   public setExternalWind(windX: number, windZ: number): void {
     this.externalWindX = windX;
     this.externalWindZ = windZ;
+  }
+
+  public setSoftCeiling(startY: number, maxY: number, pullStrength: number): void {
+    this.softCeilingStartY = startY;
+    this.maxFlightAltitude = maxY;
+    this.softCeilingPull = pullStrength;
+  }
+
+  public setThinAirMultipliers(speedMult: number, boostMult: number): void {
+    this.thinAirSpeedMult = speedMult;
+    this.thinAirBoostMult = boostMult;
+  }
+
+  public getSoftCeilingPullRatio(): number {
+    return this.softCeilingPullActive;
   }
   private flightBankRoll = 0;
   private flightPitchSlope = 0;
@@ -122,6 +143,21 @@ export class PlayerController {
     active: boolean;
     floatingInTank: boolean;
   } = { active: false, floatingInTank: false };
+
+  // Flight tricks state
+  private lastTapATime = 0;
+  private lastTapDTime = 0;
+  private wingRollTimer = 0;
+  private wingRollCooldown = 0;
+  private wingRollDir = 0; // -1 left, +1 right
+  public isDiving = false;
+  public isLedgeGrabbing = false;
+  private ledgeGrabCooldown = 0;
+  private ledgeTopY = 0;
+  public onDiveLanded?: () => void;
+  public onWingRoll?: () => void;
+  /** Optional safety net callback fired when player crosses downward below a Skyway deck. */
+  public skywaySafetyNet?: (pos: THREE.Vector3, prevY: number, vel: THREE.Vector3) => boolean;
 
   constructor(character: PlayerCharacter, collisionWorld: CollisionWorld) {
     this.character = character;
@@ -300,7 +336,15 @@ export class PlayerController {
   }
 
   public isDodging(): boolean {
-    return this.isDashing() || (this.flightState.isFlying && this.flightState.isFastFlight);
+    return (
+      this.isDashing() ||
+      this.wingRollTimer > 0 ||
+      (this.flightState.isFlying && this.flightState.isFastFlight)
+    );
+  }
+
+  public isWingRolling(): boolean {
+    return this.wingRollTimer > 0;
   }
 
   public consumeDashTriggered(): boolean {
@@ -406,13 +450,37 @@ export class PlayerController {
         this.input.backward = true;
         break;
       case 'KeyA':
-      case 'ArrowLeft':
+      case 'ArrowLeft': {
+        if (!this.input.left && this.flightState.isFlying && this.wingRollCooldown <= 0) {
+          const now = performance.now();
+          if (now - this.lastTapATime < 280) {
+            this.wingRollTimer = 0.34;
+            this.wingRollCooldown = 0.85;
+            this.wingRollDir = -1;
+            this.sound?.playWingRoll();
+            this.onWingRoll?.();
+          }
+          this.lastTapATime = now;
+        }
         this.input.left = true;
         break;
+      }
       case 'KeyD':
-      case 'ArrowRight':
+      case 'ArrowRight': {
+        if (!this.input.right && this.flightState.isFlying && this.wingRollCooldown <= 0) {
+          const now = performance.now();
+          if (now - this.lastTapDTime < 280) {
+            this.wingRollTimer = 0.34;
+            this.wingRollCooldown = 0.85;
+            this.wingRollDir = 1;
+            this.sound?.playWingRoll();
+            this.onWingRoll?.();
+          }
+          this.lastTapDTime = now;
+        }
         this.input.right = true;
         break;
+      }
       case 'ShiftLeft':
       case 'ShiftRight':
         if (!this.input.sprint && !this.flightState.isFlying && this.dashCooldown <= 0) {
@@ -422,6 +490,14 @@ export class PlayerController {
         break;
       case 'Space':
         if (!this.input.jump) {
+          if (this.isLedgeGrabbing) {
+            // Pop up onto the ledge!
+            this.isLedgeGrabbing = false;
+            this.ledgeGrabCooldown = 0.6;
+            this.position.y = this.ledgeTopY + 0.1;
+            this.velocity.set(Math.sin(this.facingYaw) * 4.5, 5.2, Math.cos(this.facingYaw) * 4.5);
+            this.sound?.playLandThud(4);
+          }
           this.jumpBufferTimer = JUMP_BUFFER_TIME;
         }
         this.input.jump = true;
@@ -429,10 +505,11 @@ export class PlayerController {
       case 'ControlLeft':
       case 'ControlRight':
       case 'KeyC':
+        if (this.isLedgeGrabbing) {
+          this.isLedgeGrabbing = false;
+          this.ledgeGrabCooldown = 0.45;
+        }
         this.input.descend = true;
-        break;
-      case 'KeyR':
-        this.resetToSpawn();
         break;
     }
   }
@@ -569,6 +646,7 @@ export class PlayerController {
 
     const wasGrounded = this.isGrounded;
     const preLandingVy = this.velocity.y;
+    const preStepY = this.position.y;
 
     if (this.dashCooldown > 0) {
       this.dashCooldown = Math.max(0, this.dashCooldown - dt);
@@ -590,6 +668,11 @@ export class PlayerController {
       this.flightBankRoll = THREE.MathUtils.damp(this.flightBankRoll, 0, 10, dt);
       this.flightPitchSlope = THREE.MathUtils.damp(this.flightPitchSlope, 0, 10, dt);
       this.updateGroundPhysics(dt, hasMoveInput);
+    }
+
+    if (this.skywaySafetyNet && this.skywaySafetyNet(this.position, preStepY, this.velocity)) {
+      this.isGrounded = true;
+      this.currentGroundY = this.position.y;
     }
 
     if (!wasGrounded && this.isGrounded && !this.flightState.isFlying && preLandingVy < -3.6) {
@@ -675,7 +758,9 @@ export class PlayerController {
     }
 
     const speedMult =
-      this.flightState.speedMultiplier * (this.flightTurnBoostTimer > 0 ? 1.24 : 1.0);
+      this.flightState.speedMultiplier *
+      (this.flightTurnBoostTimer > 0 ? 1.24 : 1.0) *
+      this.externalMoveSpeedMult;
     const rawSlopeY = -Math.sin(cameraPitch);
     // Deadzone around level horizon so flying straight does not accidentally drift up/down
     const aimSlopeY =
@@ -716,6 +801,18 @@ export class PlayerController {
       }
     }
 
+    if (this.wingRollCooldown > 0) this.wingRollCooldown = Math.max(0, this.wingRollCooldown - dt);
+    if (this.wingRollTimer > 0) this.wingRollTimer = Math.max(0, this.wingRollTimer - dt);
+    if (this.ledgeGrabCooldown > 0) this.ledgeGrabCooldown = Math.max(0, this.ledgeGrabCooldown - dt);
+
+    // Ledge grab hold while near rooftop edge
+    if (this.isLedgeGrabbing) {
+      this.velocity.set(0, 0, 0);
+      this.flightBankRoll = THREE.MathUtils.damp(this.flightBankRoll, 0, 12, dt);
+      this.flightPitchSlope = THREE.MathUtils.damp(this.flightPitchSlope, 0, 12, dt);
+      return;
+    }
+
     const analogScale = hasMoveInput ? Math.max(0.25, this.moveInputMagnitude) : 0;
     const accel = hasMoveInput ? FLIGHT_ACCEL : FLIGHT_DECEL;
     const targetVx = _wishDir.x * maxHorizSpeed * analogScale;
@@ -724,14 +821,39 @@ export class PlayerController {
     this.velocity.x = THREE.MathUtils.lerp(this.velocity.x, targetVx, hBlend);
     this.velocity.z = THREE.MathUtils.lerp(this.velocity.z, targetVz, hBlend);
 
-    // 3D Camera-aimed pitch climb/dive (W + look up/down) + Space / Ctrl overrides
+    // Wing roll lateral dodge impulse
+    if (this.wingRollTimer > 0) {
+      this.velocity.x += _right.x * this.wingRollDir * 32 * dt;
+      this.velocity.z += _right.z * this.wingRollDir * 32 * dt;
+    }
+
+    // 3D Camera-aimed pitch climb/dive (W + look up/down) + Space / C overrides
     const jumpHeld = this.input.jump || this.touchJump;
     const descendHeld = this.input.descend || this.touchDescend;
     const verticalInput = Number(jumpHeld) - Number(descendHeld);
     const vertBoost = this.flightState.isFastFlight ? 1.35 : 1.0;
 
-    let targetVy = verticalInput * FLIGHT_VERTICAL_SPEED * speedMult * vertBoost;
-    if (Math.abs(moveZ) > 0.05 && Math.abs(aimSlopeY) > 0.01) {
+    // Hover-brake: releasing all movement & vertical keys stops cleanly into a smooth hover
+    if (!hasMoveInput && verticalInput === 0 && this.wingRollTimer <= 0) {
+      const brake = Math.exp(-9.5 * dt);
+      this.velocity.x *= brake;
+      this.velocity.y *= brake;
+      this.velocity.z *= brake;
+      if (this.velocity.lengthSq() < 0.04) this.velocity.set(0, 0, 0);
+    }
+
+    // Dive trick: pressing C while flying fast and high begins a high-speed dive!
+    const heightAbove = Math.max(0, this.position.y - this.currentGroundY);
+    if (descendHeld && (this.flightState.isFastFlight || preHorizSpeed > 10.5) && heightAbove > 7.0) {
+      this.isDiving = true;
+    } else if (!descendHeld && this.velocity.y > -6) {
+      this.isDiving = false;
+    }
+
+    let targetVy = this.isDiving
+      ? -30
+      : verticalInput * FLIGHT_VERTICAL_SPEED * speedMult * vertBoost;
+    if (!this.isDiving && Math.abs(moveZ) > 0.05 && Math.abs(aimSlopeY) > 0.01) {
       const directionalVy = moveZ * aimSlopeY * maxBaseSpeed * 0.92;
       targetVy =
         verticalInput !== 0 ? targetVy * 0.65 + directionalVy * 0.55 : directionalVy;
@@ -741,8 +863,29 @@ export class PlayerController {
       targetVy = Math.max(targetVy, 4.8);
     }
 
-    const vBlend = 1 - Math.exp(-8.5 * dt);
+    const vBlend = 1 - Math.exp((this.isDiving ? -12 : -8.5) * dt);
     this.velocity.y = THREE.MathUtils.lerp(this.velocity.y, targetVy, vBlend);
+
+    // Thin Air drag & soft Stratosphere flight ceiling (gentle downward pull, heavy controls)
+    let softPullRatio = 0;
+    if (this.position.y > this.softCeilingStartY) {
+      softPullRatio = THREE.MathUtils.clamp(
+        (this.position.y - this.softCeilingStartY) /
+          Math.max(1, this.maxFlightAltitude - this.softCeilingStartY),
+        0,
+        1,
+      );
+      if (this.velocity.y > 0) {
+        this.velocity.y *= 1 - softPullRatio * 0.45;
+      }
+      this.velocity.y -= softPullRatio * this.softCeilingPull * dt * (1.2 + softPullRatio * 1.4);
+    }
+    this.softCeilingPullActive = softPullRatio;
+
+    const airMult = THREE.MathUtils.clamp(this.thinAirSpeedMult * (this.input.sprint ? this.thinAirBoostMult : 1.0), 0.35, 1.0);
+    if (airMult < 0.999) {
+      this.velocity.multiplyScalar(1 - (1 - airMult) * Math.min(1, dt * 6));
+    }
 
     // Subtle hurricane crosswind buffeting while airborne
     if (this.externalWindX !== 0 || this.externalWindZ !== 0) {
@@ -750,18 +893,26 @@ export class PlayerController {
       this.velocity.z += this.externalWindZ * dt;
     }
 
-    // Cap maximum flight speed cleanly across 3D axes
+    // Cap maximum flight speed cleanly across 3D axes & clamp max downward dive speed
+    if (this.velocity.y < -30) this.velocity.y = -30;
     const totalSpeed = this.velocity.length();
-    const maxCap = FLIGHT_FAST_SPEED * speedMult * 1.2;
+    const maxCap = (this.isDiving ? 32 : FLIGHT_FAST_SPEED * speedMult * 1.2) * this.thinAirSpeedMult;
     if (totalSpeed > maxCap) {
       this.velocity.multiplyScalar(maxCap / totalSpeed);
     }
 
-    const targetBank = THREE.MathUtils.clamp(-turnDiff * 0.34 - moveX * 0.24, -0.52, 0.52);
-    this.flightBankRoll = THREE.MathUtils.damp(this.flightBankRoll, targetBank, 10, dt);
+    const rollAnim =
+      this.wingRollTimer > 0
+        ? this.wingRollDir * Math.sin((this.wingRollTimer / 0.34) * Math.PI * 2) * 1.65
+        : THREE.MathUtils.clamp(-turnDiff * 0.34 - moveX * 0.24, -0.52, 0.52);
+    this.flightBankRoll = THREE.MathUtils.damp(this.flightBankRoll, rollAnim, this.wingRollTimer > 0 ? 22 : 10, dt);
     this.flightPitchSlope = THREE.MathUtils.damp(
       this.flightPitchSlope,
-      totalSpeed > 1.5 ? THREE.MathUtils.clamp(this.velocity.y / totalSpeed, -0.95, 0.95) : 0,
+      this.isDiving
+        ? -0.95
+        : totalSpeed > 1.5
+          ? THREE.MathUtils.clamp(this.velocity.y / totalSpeed, -0.95, 0.95)
+          : 0,
       9,
       dt,
     );
@@ -774,7 +925,7 @@ export class PlayerController {
       Math.abs(totalDy),
       Math.abs(totalDz),
     );
-    const substeps = Math.min(8, Math.max(1, Math.ceil(maxStepComp / 0.28)));
+    const substeps = Math.min(12, Math.max(1, Math.ceil(maxStepComp / 0.28)));
     const invSteps = 1 / substeps;
     let lastGroundY = this.currentGroundY;
     let anyGrounded = false;
@@ -816,9 +967,29 @@ export class PlayerController {
     this.currentGroundY = lastGroundY;
     this.isGrounded = anyGrounded;
 
+    // Land from a dive -> charges next Blaze Fist or Quake!
+    if (anyGrounded && this.isDiving) {
+      this.isDiving = false;
+      this.onDiveLanded?.();
+    }
+
     // Land cleanly when descending onto ground or a building rooftop
     if (anyGrounded && descendHeld && !this.flightState.isTakingOff) {
       this.flightState.onLandedFromDescend?.();
+    }
+
+    // Lightweight Ledge Grab check when moving toward a wall edge while airborne
+    if (!anyGrounded && this.ledgeGrabCooldown <= 0 && !this.isDiving && hasMoveInput) {
+      const probeX = this.position.x + Math.sin(this.facingYaw) * 0.85;
+      const probeZ = this.position.z + Math.cos(this.facingYaw) * 0.85;
+      const wallTop = this.collisionWorld.findGroundHeight(probeX, probeZ, 0.28, this.position.y + 2.3);
+      if (wallTop > this.position.y + 0.5 && wallTop < this.position.y + 2.1) {
+        this.isLedgeGrabbing = true;
+        this.ledgeTopY = wallTop;
+        this.position.y = wallTop - 1.5;
+        this.velocity.set(0, 0, 0);
+        this.sound?.playLedgeGrab();
+      }
     }
   }
 
@@ -851,11 +1022,11 @@ export class PlayerController {
       ? Math.max(0.24, this.moveInputMagnitude)
       : 0;
     const targetSpeed = hasMoveInput
-      ? isCrouching
-        ? WALK_SPEED * 0.54 * analogSpeedFactor
-        : isSprinting
-          ? SPRINT_SPEED
-          : WALK_SPEED * analogSpeedFactor
+      ? (isCrouching
+          ? WALK_SPEED * 0.54 * analogSpeedFactor
+          : isSprinting
+            ? SPRINT_SPEED
+            : WALK_SPEED * analogSpeedFactor) * this.externalMoveSpeedMult
       : 0;
 
     const accel = this.isGrounded
@@ -905,7 +1076,7 @@ export class PlayerController {
     }
 
     if (!this.isGrounded) {
-      this.velocity.y = Math.max(-32, this.velocity.y - GRAVITY * dt);
+      this.velocity.y = Math.max(-30, this.velocity.y - GRAVITY * dt);
     }
 
     const totalDx = this.velocity.x * dt;
@@ -916,7 +1087,7 @@ export class PlayerController {
       Math.abs(totalDy),
       Math.abs(totalDz),
     );
-    const substeps = Math.min(8, Math.max(1, Math.ceil(maxStepComp / 0.28)));
+    const substeps = Math.min(12, Math.max(1, Math.ceil(maxStepComp / 0.28)));
     const invSteps = 1 / substeps;
 
     for (let s = 0; s < substeps; s++) {

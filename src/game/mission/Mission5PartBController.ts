@@ -2,8 +2,11 @@ import * as THREE from 'three';
 import { SoundEffects } from '../audio/SoundEffects';
 import { CutsceneCameraOverride } from '../camera/ThirdPersonCamera';
 import { PlayerController } from '../player/PlayerController';
+import { BALANCE } from '../config/BalanceConfig';
 import {
   BossChoiceTelemetry,
+  BossOrderEntry,
+  ChoiceWitnessType,
   DialogueLineState,
   Mission5CompleteStats,
   MissionObjectiveState,
@@ -15,6 +18,18 @@ import {
   LOWELL_CENTER_Z,
   LOWELL_CLOCKTOWER_TOP_Y,
 } from '../world/LowellDistrictBuilder';
+import {
+  getBossDifficultyScale,
+  getForeshadowLevel,
+  getLastBossDefeated,
+} from './BossOrderSystem';
+import {
+  BossCounterDef,
+  CHOICE_MOMENT_DEFS,
+  getBossCounterDef,
+  getBossReactionLine,
+  getMission5Foreshadow,
+} from './BossReactionsContent';
 import { HeroChoiceOutcome, StoryCheckpointId } from './StorySave';
 
 export type Mission5PartBPhase =
@@ -97,16 +112,19 @@ export interface Mission5PartBCallbacks {
   onShakeCamera: (amount: number) => void;
   onDamagePlayer: (amount: number, knockbackVel?: THREE.Vector3) => void;
   onCheckpointReached?: (checkpoint: StoryCheckpointId) => void;
-  onChoiceMade?: (heroId: 'kai', outcome: HeroChoiceOutcome) => void;
+  onChoiceMade?: (
+    heroId: 'kai',
+    outcome: HeroChoiceOutcome,
+    witnessType?: ChoiceWitnessType,
+    witnessWeight?: number,
+  ) => void;
   onMissionComplete?: (stats: Mission5CompleteStats) => void;
 }
 
 export const MINDSCAPE_ORIGIN = new THREE.Vector3(0, 120, -16000);
 const BOSS_ARENA_CENTER = new THREE.Vector3(MINDSCAPE_ORIGIN.x, MINDSCAPE_ORIGIN.y + 4, MINDSCAPE_ORIGIN.z - 68);
-const BOSS_MAX_HP = 1000;
-const PHASE_2_HP = 660;
-const PHASE_3_HP = 330;
-const CHOICE_HOLD_SEC = 2.0;
+const BOSS_BASE_MAX_HP = 1000;
+const CHOICE_HOLD_SEC = CHOICE_MOMENT_DEFS.kai.holdSeconds;
 
 /**
  * Mission 5, Part B: "THE MINDSCAPE"
@@ -139,12 +157,26 @@ export class Mission5PartBController {
   private memories: MemoryFragmentRuntime[] = [];
   private activeMemory: MemoryFragmentRuntime | null = null;
   private memoriesVisitedCount = 0;
-  private mindscapeMemoryEffect: 'none' | 'screaming' | 'cold' = 'none';
+  private mindscapeMemoryEffect: 'none' | 'screaming' | 'cold' | 'hand_glass' = 'none';
   private mindscapeMemoryLabel: string | null = null;
+  private foreshadowOverrideLevel: 1 | 2 | 3 | 4 | null = null;
+  private handGlassActive = false;
+  private handGlassTimer = 0;
+  private handGlassRepeatCooldown = 0;
+  private handGlassOpacity = 0;
 
   // Boss fight runtime
-  private bossHp = BOSS_MAX_HP;
+  private maxHp = BOSS_BASE_MAX_HP;
+  private damageScale = 1.0;
+  private bossHp = BOSS_BASE_MAX_HP;
   private bossStage: 1 | 2 | 3 = 1;
+  private lastBossOverride: BossOrderEntry | null | undefined = undefined;
+  private bossReactionLine: string | null = null;
+  private bossReactionTimer = 0;
+  private activeCounterDef: BossCounterDef | null = null;
+  private counterPhaseActive = false;
+  private pullbackLatticeMesh: THREE.Mesh | null = null;
+  private pullbackLatticeCooldown = 0;
   private copies: MarionetteCopyRuntime[] = [];
   private platformPieces: PlatformPiece[] = [];
   private platformSplitBlend = 0;
@@ -155,6 +187,7 @@ export class Mission5PartBController {
   private motionHistory: PlayerMotionSample[] = [];
   private realKaiHurtCooldown = 0;
   private attackWaveTimer = 2.6;
+  private stringsCut: boolean[] = Array(BALANCE.choiceMoment.kaiStringsCount).fill(false);
 
   // Defeat & Choice props on Lowell Clocktower roof
   private defeatKaiFigure: THREE.Group;
@@ -247,6 +280,23 @@ export class Mission5PartBController {
     );
     this.ashOrb.visible = false;
     this.defeatGroup.add(this.ashOrb);
+
+    // Pooled purple pullback lattice for kai_pullback_lattice counter phase
+    const latGeo = this.trackGeo(new THREE.RingGeometry(16.5, 18.0, 36));
+    latGeo.rotateX(-Math.PI * 0.5);
+    const latMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xa855f7,
+        transparent: true,
+        opacity: 0.65,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    this.pullbackLatticeMesh = new THREE.Mesh(latGeo, latMat);
+    this.pullbackLatticeMesh.position.set(BOSS_ARENA_CENTER.x, BOSS_ARENA_CENTER.y + 0.35, BOSS_ARENA_CENTER.z);
+    this.pullbackLatticeMesh.visible = false;
+    this.mindscapeGroup.add(this.pullbackLatticeMesh);
 
     // Initialize checkpoint state
     this.player.revive();
@@ -839,13 +889,117 @@ export class Mission5PartBController {
     }
   }
 
+  public setLastBossOverride(override: BossOrderEntry | null | undefined): void {
+    this.lastBossOverride = override;
+  }
+
+  public setForeshadowOverrideLevel(level: 1 | 2 | 3 | 4 | null): void {
+    this.foreshadowOverrideLevel = level;
+  }
+
+  private getEffectiveForeshadowLevel(): 1 | 2 | 3 | 4 {
+    return this.foreshadowOverrideLevel ?? getForeshadowLevel();
+  }
+
+  public areCopiesDeaf(): boolean {
+    return (
+      this.phase === 'boss_fight' &&
+      this.counterPhaseActive &&
+      this.activeCounterDef?.counterKey === 'kai_deaf_copies'
+    );
+  }
+
+  public tryPullbackBlink(originPos: THREE.Vector3): boolean {
+    if (
+      this.phase === 'boss_fight' &&
+      this.counterPhaseActive &&
+      this.activeCounterDef?.counterKey === 'kai_pullback_lattice' &&
+      this.pullbackLatticeCooldown <= 0
+    ) {
+      this.pullbackLatticeCooldown = BALANCE.bossCounters.kaiLatticeCooldownSec;
+      this.player.teleportTo(originPos.x, originPos.y, originPos.z, this.player.facingYaw);
+      this.sound.playGlassCascadeShatter();
+      this.showBanner('VIOLET LATTICE SNAPPED YOU BACK!', 1.8);
+      return true;
+    }
+    return false;
+  }
+
+  public triggerForeshadowScene(overrideLevel?: 1 | 2 | 3 | 4): void {
+    const lvl = overrideLevel ?? this.getEffectiveForeshadowLevel();
+    const cfg = getMission5Foreshadow(lvl);
+    this.handGlassActive = true;
+    this.handGlassTimer = cfg.handGlassDurationSec;
+    this.handGlassOpacity = cfg.handGlassOpacity;
+    this.handGlassRepeatCooldown = 9.0;
+    this.mindscapeMemoryEffect = 'hand_glass';
+    this.mindscapeMemoryLabel = 'MEMORY VI · HAND ON FROSTED GLASS';
+    if (cfg.showLine) {
+      this.activeDialogue = {
+        id: `m5b-genesis-foreshadow-${Date.now()}`,
+        speaker: 'KAI',
+        speakerLabel: 'KAI',
+        colorHex: '#a855f7',
+        text: "There's someone else in here with you. Patient. Watching. Like a parent standing over a crib.",
+        mode: 'comms',
+      };
+      this.commsTimer = 5.4;
+    }
+  }
+
+  public jumpToChoiceMoment(): void {
+    this.bossHp = 0;
+    this.enterClocktowerDefeat();
+    this.activeDialogue = null;
+    this.phase = 'choice';
+    this.spareHoldProgress = 0;
+    this.absorbHoldProgress = 0;
+    this.stringsCut = Array(BALANCE.choiceMoment.kaiStringsCount).fill(false);
+  }
+
+  public cutString(index: number): void {
+    if (this.phase !== 'choice') return;
+    if (index < 0 || index >= this.stringsCut.length || this.stringsCut[index]) return;
+    this.stringsCut[index] = true;
+    this.sound.playGlassCascadeShatter();
+    this.callbacks.onShakeCamera(0.14);
+    if (this.stringsCut.every(Boolean)) {
+      this.phase = 'spare_outcome';
+      this.chosenOutcome = 'spared';
+      this.sparkOrb.visible = true;
+      this.sparkOrb.position.copy(this.defeatKaiFigure.position).add(new THREE.Vector3(0, 1.4, 0));
+      this.outcomeTimer = 0;
+      this.activeDialogue = {
+        id: 'm5b-spare-kai',
+        speaker: 'KAI',
+        speakerLabel: 'KAI',
+        colorHex: '#fde68a',
+        text: "...Thank you. I don't know what to do with that.",
+        mode: 'cutscene',
+      };
+    }
+  }
+
   private enterBossFight(teleportPlayer = false): void {
+    const scale = getBossDifficultyScale();
+    this.maxHp = Math.round(BOSS_BASE_MAX_HP * scale.healthMultiplier);
+    this.damageScale = scale.damageMultiplier;
+    const lastBoss =
+      this.lastBossOverride !== undefined ? this.lastBossOverride : getLastBossDefeated();
+    const rLine = getBossReactionLine('kai', lastBoss);
+    this.bossReactionLine = rLine || null;
+    this.bossReactionTimer = rLine ? 6.0 : 0;
+    this.activeCounterDef = getBossCounterDef('kai', lastBoss);
+    this.counterPhaseActive = false;
+    this.pullbackLatticeCooldown = 0;
+    if (this.pullbackLatticeMesh) this.pullbackLatticeMesh.visible = false;
+
     this.inClocktowerPhase = false;
     this.mindscapeGroup.visible = true;
     this.defeatGroup.visible = false;
     this.mindscapeMemoryEffect = 'none';
     this.mindscapeMemoryLabel = null;
-    this.bossHp = BOSS_MAX_HP;
+    this.bossHp = this.maxHp;
     this.bossStage = 1;
     this.platformSplitBlend = 0;
     this.motionHistory = [];
@@ -920,6 +1074,7 @@ export class Mission5PartBController {
       this.phase = 'choice';
       this.spareHoldProgress = 0;
       this.absorbHoldProgress = 0;
+      this.stringsCut = Array(BALANCE.choiceMoment.kaiStringsCount).fill(false);
     } else if (this.phase === 'spare_outcome') {
       this.finishMission('spared');
     } else if (this.commsTimer > 0) {
@@ -977,12 +1132,26 @@ export class Mission5PartBController {
           this.triggerMindscapeShatter();
           return true;
         }
+        if (
+          !this.counterPhaseActive &&
+          this.activeCounterDef &&
+          this.bossHp <= this.maxHp * BALANCE.bossCounters.triggerHealthRatio
+        ) {
+          this.counterPhaseActive = true;
+          if (
+            this.activeCounterDef.counterKey === 'kai_pullback_lattice' &&
+            this.pullbackLatticeMesh
+          ) {
+            this.pullbackLatticeMesh.visible = true;
+          }
+          this.showBanner(this.activeCounterDef.hintText, 4.2);
+        }
         // Check phase transitions
-        if (this.bossStage === 1 && this.bossHp <= PHASE_2_HP) {
+        if (this.bossStage === 1 && this.bossHp <= this.maxHp * 0.66) {
           this.bossStage = 2;
           this.pushCombatLine(2, "I can hear them in here, Phonix. Dozens of them. They're all so young.");
           this.showBanner('PHASE 2 · PLATFORM SHATTERED', 2.8);
-        } else if (this.bossStage === 2 && this.bossHp <= PHASE_3_HP) {
+        } else if (this.bossStage === 2 && this.bossHp <= this.maxHp * 0.33) {
           this.bossStage = 3;
           this.pushCombatLine(3, 'You hesitate too, you know. Just like me.');
           this.showBanner('PHASE 3 · 8 MIRROR COPIES', 2.8);
@@ -1007,7 +1176,8 @@ export class Mission5PartBController {
   private finishMission(outcome: HeroChoiceOutcome): void {
     this.chosenOutcome = outcome;
     this.phase = 'complete';
-    this.callbacks.onChoiceMade?.('kai', outcome);
+    const def = CHOICE_MOMENT_DEFS.kai;
+    this.callbacks.onChoiceMade?.('kai', outcome, def.witnessType, def.witnessWeight);
     const stats: Mission5CompleteStats = {
       elapsedSeconds: Math.round(this.animTime * 10) / 10,
       timesSpotted: this.carryTimesSpotted,
@@ -1063,6 +1233,32 @@ export class Mission5PartBController {
     }
     if (this.shatterFlash > 0) {
       this.shatterFlash = Math.max(0, this.shatterFlash - dt * 1.15);
+    }
+    if (this.bossReactionTimer > 0) {
+      this.bossReactionTimer = Math.max(0, this.bossReactionTimer - dt);
+      if (this.bossReactionTimer === 0) this.bossReactionLine = null;
+    }
+    if (this.pullbackLatticeCooldown > 0) {
+      this.pullbackLatticeCooldown = Math.max(0, this.pullbackLatticeCooldown - dt);
+    }
+    if (this.handGlassActive) {
+      if (this.handGlassTimer > 0) {
+        this.handGlassTimer = Math.max(0, this.handGlassTimer - dt);
+        this.mindscapeMemoryEffect = 'hand_glass';
+        if (this.handGlassTimer === 0) {
+          this.mindscapeMemoryEffect = 'none';
+          this.mindscapeMemoryLabel = null;
+          this.handGlassRepeatCooldown = 7.5;
+        }
+      } else if (this.phase === 'memories' || this.phase === 'boss_fight') {
+        this.handGlassRepeatCooldown -= dt;
+        if (this.handGlassRepeatCooldown <= 0) {
+          const cfg = getMission5Foreshadow(this.getEffectiveForeshadowLevel());
+          this.handGlassTimer = Math.min(2.4, cfg.handGlassDurationSec);
+          this.handGlassOpacity = cfg.handGlassOpacity * 0.85;
+          this.mindscapeMemoryEffect = 'hand_glass';
+        }
+      }
     }
 
     // Subtle heartbeat camera breath inside the Mindscape
@@ -1169,6 +1365,9 @@ export class Mission5PartBController {
               };
               this.commsTimer = 4.5;
             }
+            if (mem.id === 'cold') {
+              this.triggerForeshadowScene();
+            }
           }
         }
       }
@@ -1246,7 +1445,10 @@ export class Mission5PartBController {
           c.lungeTimer -= dt;
           c.pos.addScaledVector(c.lungeDir, dt * 19.5);
           if (c.pos.distanceTo(this.player.position) < 2.2) {
-            this.callbacks.onDamagePlayer(c.isReal ? 12 : 7, c.lungeDir.clone().multiplyScalar(8));
+            this.callbacks.onDamagePlayer(
+              Math.round((c.isReal ? 12 : 7) * this.damageScale),
+              c.lungeDir.clone().multiplyScalar(8),
+            );
             c.lunging = false;
           } else if (c.lungeTimer <= 0) {
             c.lunging = false;
@@ -1290,28 +1492,8 @@ export class Mission5PartBController {
     }
 
     if (this.phase === 'choice') {
-      if (keyEHeld) {
-        this.spareHoldProgress = Math.min(1, this.spareHoldProgress + dt / CHOICE_HOLD_SEC);
-        this.absorbHoldProgress = Math.max(0, this.absorbHoldProgress - dt * 1.5);
-        if (this.spareHoldProgress >= 1) {
-          this.phase = 'spare_outcome';
-          this.chosenOutcome = 'spared';
-          this.sparkOrb.visible = true;
-          this.sparkOrb.position.copy(this.defeatKaiFigure.position).add(new THREE.Vector3(0, 1.4, 0));
-          this.outcomeTimer = 0;
-          this.activeDialogue = {
-            id: 'm5b-spare-kai',
-            speaker: 'KAI',
-            speakerLabel: 'KAI',
-            colorHex: '#fde68a',
-            text: "...Thank you. I don't know what to do with that.",
-            mode: 'cutscene',
-          };
-          this.sound.playGlassCascadeShatter();
-        }
-      } else if (keyQHeld) {
+      if (keyQHeld) {
         this.absorbHoldProgress = Math.min(1, this.absorbHoldProgress + dt / CHOICE_HOLD_SEC);
-        this.spareHoldProgress = Math.max(0, this.spareHoldProgress - dt * 1.5);
         if (this.absorbHoldProgress >= 1) {
           this.phase = 'absorb_outcome';
           this.chosenOutcome = 'absorbed';
@@ -1323,9 +1505,9 @@ export class Mission5PartBController {
           this.sound.playHeavyChunkHit();
         }
       } else {
-        this.spareHoldProgress = Math.max(0, this.spareHoldProgress - dt * 1.2);
-        this.absorbHoldProgress = Math.max(0, this.absorbHoldProgress - dt * 1.2);
+        this.absorbHoldProgress = 0;
       }
+      void keyEHeld;
       return;
     }
 
@@ -1359,14 +1541,24 @@ export class Mission5PartBController {
   }
 
   public getTelemetry(): MissionTelemetry {
+    const choiceDef = CHOICE_MOMENT_DEFS.kai;
     const bossChoice: BossChoiceTelemetry | undefined =
       this.phase === 'choice'
         ? {
             heroId: 'kai',
-            bossLabel: 'KAI · MARIONETTE',
+            bossLabel: choiceDef.bossLabel,
             powerName: 'Ember Link',
-            spareHoldProgress: this.spareHoldProgress,
+            spareHoldProgress:
+              this.stringsCut.filter(Boolean).length / Math.max(1, this.stringsCut.length),
             absorbHoldProgress: this.absorbHoldProgress,
+            spareLabel: choiceDef.spareLabel,
+            absorbLabel: choiceDef.absorbLabel,
+            spareActionText: choiceDef.spareActionText,
+            absorbActionText: choiceDef.absorbActionText,
+            spareMode: choiceDef.spareMode,
+            stringsCut: [...this.stringsCut],
+            stringsTotal: this.stringsCut.length,
+            witnessLabel: choiceDef.witnessLabel,
           }
         : undefined;
 
@@ -1424,7 +1616,7 @@ export class Mission5PartBController {
           ? {
               label: 'MARIONETTE',
               health: Math.round(this.bossHp),
-              maxHealth: BOSS_MAX_HP,
+              maxHealth: this.maxHp,
               phaseText: `PHASE ${this.bossStage} · Strike the copy that hesitates`,
             }
           : null,
@@ -1433,6 +1625,14 @@ export class Mission5PartBController {
       mindscapeMemoryEffect: this.mindscapeMemoryEffect,
       mindscapeMemoryLabel: this.mindscapeMemoryLabel,
       mindscapeShatterFlash: this.shatterFlash,
+      foreshadowLevel: this.getEffectiveForeshadowLevel(),
+      handGlassForeshadow: this.handGlassActive && this.handGlassTimer > 0,
+      handGlassOpacity: this.handGlassOpacity,
+      bossReactionLine: this.bossReactionLine,
+      counterPhaseHint:
+        this.counterPhaseActive && this.phase === 'boss_fight'
+          ? (this.activeCounterDef?.hintText ?? null)
+          : null,
     };
   }
 

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { BALANCE } from '../config/BalanceConfig';
 import {
   NightModeOverride,
   RegionId,
@@ -259,6 +260,7 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uCityNeonPrimary;
   uniform vec3 uCityNeonSecondary;
   uniform float uCityHazeIntensity;
+  uniform float uStratosphere;
 
   varying vec3 vWorldDir;
 
@@ -398,6 +400,42 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
       skyCol = mix(skyCol, uHorizonColor, clamp(fogVeil * 0.88, 0.0, 0.88));
     }
 
+    // Permanent Stratosphere band: darkens sky to near-black, bright stars, thin horizon band, curved Earth glow
+    if (uStratosphere > 0.005) {
+      float s = clamp(uStratosphere, 0.0, 1.0);
+      vec3 spaceBlack = vec3(0.005, 0.008, 0.018);
+      float upperMask = smoothstep(-0.08, 0.28, y);
+      skyCol = mix(skyCol, spaceBlack, s * (0.62 + 0.36 * upperMask));
+
+      // Bright crisp starfield across upper sky hemisphere
+      if (y > -0.04) {
+        vec3 stCell = floor(dir * 210.0);
+        float sh = hash31(stCell);
+        if (sh > 0.986) {
+          float br = smoothstep(0.986, 0.9995, sh);
+          float tint = hash31(stCell + vec3(19.3, 7.1, 3.7));
+          vec3 starRgb = mix(vec3(0.76, 0.86, 1.0), vec3(1.0, 0.95, 0.84), tint);
+          skyCol += starRgb * br * s * smoothstep(-0.04, 0.16, y) * 2.1;
+        }
+      }
+
+      // Faint curved Earth arc below the horizon
+      float curveOffset = -0.10 - dot(dir.xz, dir.xz) * 0.065;
+      float limbBand = exp(-abs(y - curveOffset) * 34.0);
+      vec3 atmoCyan = vec3(0.28, 0.68, 1.0);
+      vec3 atmoEdge = vec3(0.84, 0.95, 1.0);
+      skyCol += mix(atmoCyan, atmoEdge, smoothstep(0.35, 0.95, limbBand)) * limbBand * s * 0.95;
+
+      // Subtle warm city-light haze pool directly below in the curved dark hemisphere
+      if (y < curveOffset) {
+        float belowMask = smoothstep(curveOffset, curveOffset - 0.38, y);
+        vec3 planetDark = vec3(0.012, 0.024, 0.052);
+        vec3 cityPool = mix(uCityNeonPrimary, vec3(1.0, 0.84, 0.56), 0.65) * 0.14;
+        float lightPatch = smoothstep(0.62, 0.92, noise2(dir.xz * 26.0)) * belowMask;
+        skyCol = mix(skyCol, planetDark + cityPool * lightPatch, belowMask * s * 0.68);
+      }
+    }
+
     gl_FragColor = vec4(skyCol, 1.0);
   }
 `;
@@ -455,6 +493,32 @@ export class AtmosphericController {
   private indoorMissionOverride = false;
   private indoorAlarmPulse = 0;
 
+  // Toggleable Mission 7 rooftop rain & Mission 8 storm/cloud deck (OFF by default in free roam)
+  private rooftopRainActive = false;
+  private rooftopRainCenter = new THREE.Vector3(
+    BALANCE.locations.campusAnnex.centerX,
+    BALANCE.locations.campusAnnex.roofY,
+    BALANCE.locations.campusAnnex.centerZ,
+  );
+  private rooftopRainRadius: number = BALANCE.locations.rooftopRain.radius;
+  private rooftopRainPoints: THREE.Points | null = null;
+  private rooftopRainGeo: THREE.BufferGeometry | null = null;
+  private rooftopRainMat: THREE.PointsMaterial | null = null;
+  private rooftopRainOffsets: Float32Array | null = null;
+
+  private missionStormActive = false;
+  private cloudDeckGroup: THREE.Group | null = null;
+  private cloudDeckGeos: THREE.BufferGeometry[] = [];
+  private cloudDeckMats: THREE.Material[] = [];
+  private readonly stratStarGeo: THREE.BufferGeometry;
+  private readonly stratStarMat: THREE.PointsMaterial;
+  private readonly stratStars: THREE.Points;
+  private stratosphereFactor = 0;
+  private stratosphereOverride: number | null = null;
+  private stratPeakMb = 0;
+  private stratClimbsCompleted = 0;
+  private stratWasHigh = false;
+
   constructor(
     private readonly scene: THREE.Scene,
     private readonly sunLight: THREE.DirectionalLight,
@@ -500,6 +564,7 @@ export class AtmosphericController {
         uCityNeonPrimary: { value: new THREE.Color(MERIDIAN_DISTRICT_THEME.central.primaryNeonHex) },
         uCityNeonSecondary: { value: new THREE.Color(MERIDIAN_DISTRICT_THEME.central.secondaryNeonHex) },
         uCityHazeIntensity: { value: MERIDIAN_TIME_PRESETS.day.cityHazeIntensity },
+        uStratosphere: { value: 0.0 },
       },
     });
     this.skyDome = new THREE.Mesh(this.skyGeo, this.skyMat);
@@ -507,6 +572,43 @@ export class AtmosphericController {
     this.skyDome.frustumCulled = false;
     this.skyDome.renderOrder = -10;
     this.root.add(this.skyDome);
+
+    // Pooled Stratosphere star points (zero real-time lights, zero per-frame allocations)
+    const sCfg = BALANCE.stratosphere;
+    const starPos = new Float32Array(sCfg.starCount * 3);
+    const starCol = new Float32Array(sCfg.starCount * 3);
+    for (let i = 0; i < sCfg.starCount; i++) {
+      const u = ((i * 0.61803398875) % 1) * 2 - 1;
+      const theta = i * 2.399963229728653;
+      const elev = Math.max(-0.08, u);
+      const radXY = Math.sqrt(Math.max(0, 1 - elev * elev));
+      const r = sCfg.starSphereRadius;
+      starPos[i * 3] = Math.cos(theta) * radXY * r;
+      starPos[i * 3 + 1] = elev * r;
+      starPos[i * 3 + 2] = Math.sin(theta) * radXY * r;
+      const bright = 0.72 + ((i * 37) % 100) / 350;
+      const warm = (i % 7) === 0;
+      starCol[i * 3] = warm ? bright : bright * 0.86;
+      starCol[i * 3 + 1] = warm ? bright * 0.94 : bright * 0.94;
+      starCol[i * 3 + 2] = warm ? bright * 0.78 : bright;
+    }
+    this.stratStarGeo = new THREE.BufferGeometry();
+    this.stratStarGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+    this.stratStarGeo.setAttribute('color', new THREE.BufferAttribute(starCol, 3));
+    this.stratStarMat = new THREE.PointsMaterial({
+      size: 2.8,
+      sizeAttenuation: false,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      fog: false,
+    });
+    this.stratStars = new THREE.Points(this.stratStarGeo, this.stratStarMat);
+    this.stratStars.name = 'StratosphereStars';
+    this.stratStars.frustumCulled = false;
+    this.stratStars.visible = false;
+    this.root.add(this.stratStars);
 
     this.particleOffsets = new Float32Array(WEATHER_PARTICLE_COUNT * 3);
     for (let i = 0; i < WEATHER_PARTICLE_COUNT; i++) {
@@ -686,6 +788,115 @@ export class AtmosphericController {
     if (!enabled && changed) {
       this.snapNextUpdate = true;
     }
+  }
+
+  public setLocalRooftopRain(active: boolean, center?: THREE.Vector3, radius?: number): void {
+    this.rooftopRainActive = active;
+    if (center) this.rooftopRainCenter.copy(center);
+    if (radius !== undefined) this.rooftopRainRadius = radius;
+    if (active && !this.rooftopRainPoints) {
+      const cfg = BALANCE.locations.rooftopRain;
+      this.rooftopRainOffsets = new Float32Array(cfg.particleCount * 3);
+      for (let i = 0; i < cfg.particleCount; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const r = Math.sqrt(Math.random()) * this.rooftopRainRadius;
+        this.rooftopRainOffsets[i * 3] = Math.cos(ang) * r;
+        this.rooftopRainOffsets[i * 3 + 1] = Math.random() * cfg.height;
+        this.rooftopRainOffsets[i * 3 + 2] = Math.sin(ang) * r;
+      }
+      this.rooftopRainGeo = new THREE.BufferGeometry();
+      this.rooftopRainGeo.setAttribute('position', new THREE.BufferAttribute(this.rooftopRainOffsets, 3));
+      this.rooftopRainMat = new THREE.PointsMaterial({
+        color: 0xbae6fd,
+        size: 0.34,
+        transparent: true,
+        opacity: 0.62,
+        depthWrite: false,
+      });
+      this.rooftopRainPoints = new THREE.Points(this.rooftopRainGeo, this.rooftopRainMat);
+      this.rooftopRainPoints.frustumCulled = false;
+      this.root.add(this.rooftopRainPoints);
+    }
+    if (this.rooftopRainPoints) {
+      this.rooftopRainPoints.visible = active && !this.indoorMissionOverride;
+      this.rooftopRainPoints.position.copy(this.rooftopRainCenter);
+    }
+  }
+
+  public isRooftopRainActive(): boolean {
+    return this.rooftopRainActive;
+  }
+
+  public setMissionStormMode(active: boolean): void {
+    this.missionStormActive = active;
+    if (active) {
+      this.weatherOverride = 'hurricane';
+      if (!this.cloudDeckGroup) {
+        this.buildMissionCloudDeck();
+      }
+      if (this.cloudDeckGroup) {
+        this.cloudDeckGroup.visible = !this.indoorMissionOverride;
+      }
+    } else {
+      this.weatherOverride = 'auto';
+      if (this.cloudDeckGroup) {
+        this.cloudDeckGroup.visible = false;
+      }
+    }
+    this.snapNextUpdate = true;
+  }
+
+  public isMissionStormActive(): boolean {
+    return this.missionStormActive;
+  }
+
+  private buildMissionCloudDeck(): void {
+    const cfg = BALANCE.locations.mission8Prep;
+    const g = new THREE.Group();
+    g.name = 'Mission8CloudDeck';
+    const tileGeo = new THREE.BoxGeometry(118, 16, 94);
+    const highMat = new THREE.MeshBasicMaterial({
+      color: 0xcbd5e1,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
+    const stormMat = new THREE.MeshBasicMaterial({
+      color: 0x1e293b,
+      transparent: true,
+      opacity: 0.56,
+      depthWrite: false,
+    });
+    this.cloudDeckGeos.push(tileGeo);
+    this.cloudDeckMats.push(highMat, stormMat);
+
+    const highDeck = new THREE.InstancedMesh(tileGeo, highMat, cfg.cloudDeckTileCount);
+    const stormDeck = new THREE.InstancedMesh(tileGeo, stormMat, cfg.cloudDeckTileCount);
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < cfg.cloudDeckTileCount; i++) {
+      const ang = (i / cfg.cloudDeckTileCount) * Math.PI * 2 + (i % 5) * 0.41;
+      const dist = 60 + ((i * 97) % cfg.cloudDeckSpread);
+      const x = Math.cos(ang) * dist;
+      const z = Math.sin(ang) * dist;
+      const scaleX = 0.8 + (i % 4) * 0.35;
+      const scaleZ = 0.85 + ((i * 3) % 4) * 0.3;
+      dummy.position.set(x, cfg.cloudDeckY + (i % 3) * 14, z);
+      dummy.rotation.set(0, ang, 0);
+      dummy.scale.set(scaleX, 0.7 + (i % 2) * 0.5, scaleZ);
+      dummy.updateMatrix();
+      highDeck.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(x * 0.82, cfg.stormLayerY + ((i + 1) % 3) * 10, z * 0.82);
+      dummy.rotation.set(0, -ang, 0);
+      dummy.scale.set(scaleX * 0.95, 0.9, scaleZ * 0.95);
+      dummy.updateMatrix();
+      stormDeck.setMatrixAt(i, dummy.matrix);
+    }
+    highDeck.computeBoundingSphere();
+    stormDeck.computeBoundingSphere();
+    g.add(highDeck, stormDeck);
+    this.cloudDeckGroup = g;
+    this.root.add(g);
   }
 
   public update(dt: number, playerPos: THREE.Vector3): void {
@@ -955,7 +1166,14 @@ export class AtmosphericController {
         this.rainIntensity * 0.32 +
         this.fogWeatherIntensity * 4.15 +
         this.hurricaneIntensity * 1.85;
-      this.targetFogDensity = baseDensity * weatherDensityBoost * this.fogMultiplier;
+      const sCfg = BALANCE.stratosphere;
+      const altStrat =
+        this.stratosphereOverride !== null
+          ? this.stratosphereOverride
+          : THREE.MathUtils.smoothstep(playerPos.y, sCfg.startY, sCfg.fullDarkY);
+      this.stratosphereFactor = altStrat;
+      const stratFogScale = 1 - altStrat * 0.82;
+      this.targetFogDensity = baseDensity * weatherDensityBoost * this.fogMultiplier * stratFogScale;
       this.scene.fog.density = THREE.MathUtils.lerp(
         this.scene.fog.density,
         this.targetFogDensity,
@@ -1200,13 +1418,53 @@ export class AtmosphericController {
     this.skyMat.uniforms.uCityNeonSecondary.value.lerp(_targetSecondaryNeon, blendAlpha);
     this.skyMat.uniforms.uCityHazeIntensity.value = THREE.MathUtils.lerp(
       this.skyMat.uniforms.uCityHazeIntensity.value,
-      hazeIntensity,
+      hazeIntensity * (1 - this.stratosphereFactor * 0.65),
       blendAlpha,
     );
+    this.skyMat.uniforms.uStratosphere.value = this.stratosphereFactor;
+    this.stratStars.position.copy(playerPos);
+    const starOp = THREE.MathUtils.clamp((this.stratosphereFactor - 0.08) * 1.12, 0, 0.96);
+    this.stratStarMat.opacity = starOp;
+    this.stratStars.visible = !this.indoorMissionOverride && starOp > 0.01;
+
+    // Memory check tracking across long vertical climbs & descents
+    if (this.stratosphereFactor > 0.65) {
+      this.stratWasHigh = true;
+    } else if (this.stratWasHigh && this.stratosphereFactor < 0.05) {
+      this.stratWasHigh = false;
+      this.stratClimbsCompleted++;
+    }
+    const perfMem = (performance as unknown as { memory?: { usedJSHeapSize?: number } }).memory;
+    if (perfMem?.usedJSHeapSize) {
+      const mb = perfMem.usedJSHeapSize / (1024 * 1024);
+      if (mb > this.stratPeakMb) this.stratPeakMb = mb;
+    }
 
     // Localized regional weather motes, fog wisps & rain/hurricane streaks around player
     if (this.weatherEnabled) {
       this.updateWeatherParticles(dt, playerPos);
+    }
+
+    // Optional toggleable Mission 7 rooftop rain sheet
+    if (this.rooftopRainActive && this.rooftopRainPoints && this.rooftopRainOffsets && this.rooftopRainGeo) {
+      this.rooftopRainPoints.visible = !this.indoorMissionOverride;
+      this.rooftopRainPoints.position.copy(this.rooftopRainCenter);
+      const rCfg = BALANCE.locations.rooftopRain;
+      const arr = this.rooftopRainOffsets;
+      for (let i = 0; i < rCfg.particleCount; i++) {
+        const ix = i * 3;
+        arr[ix + 1] -= rCfg.fallSpeed * dt;
+        if (arr[ix + 1] < 0) arr[ix + 1] += rCfg.height;
+      }
+      this.rooftopRainGeo.attributes.position.needsUpdate = true;
+    }
+
+    // Slowly drift Mission 8 cloud deck if active
+    if (this.cloudDeckGroup) {
+      this.cloudDeckGroup.visible = this.missionStormActive && !this.indoorMissionOverride;
+      if (this.cloudDeckGroup.visible) {
+        this.cloudDeckGroup.rotation.y += dt * 0.012;
+      }
     }
   }
 
@@ -1343,10 +1601,36 @@ export class AtmosphericController {
     return this.currentRegionId;
   }
 
+  public getStratosphereFactor(): number {
+    return this.stratosphereFactor;
+  }
+
+  public setStratosphereOverride(val: number | null): void {
+    this.stratosphereOverride = val;
+  }
+
+  public getStratosphereMemoryStats(): { currentMb: number; peakMb: number; climbsCompleted: number } {
+    const perfMem = (performance as unknown as { memory?: { usedJSHeapSize?: number } }).memory;
+    const currentMb = perfMem?.usedJSHeapSize ? perfMem.usedJSHeapSize / (1024 * 1024) : 0;
+    return {
+      currentMb: Number(currentMb.toFixed(1)),
+      peakMb: Number(Math.max(this.stratPeakMb, currentMb).toFixed(1)),
+      climbsCompleted: this.stratClimbsCompleted,
+    };
+  }
+
   public dispose(): void {
     this.skyGeo.dispose();
     this.skyMat.dispose();
+    this.stratStarGeo.dispose();
+    this.stratStarMat.dispose();
     this.weatherGeo.dispose();
     this.weatherMat.dispose();
+    this.rooftopRainGeo?.dispose();
+    this.rooftopRainMat?.dispose();
+    for (const g of this.cloudDeckGeos) g.dispose();
+    for (const m of this.cloudDeckMats) m.dispose();
+    this.cloudDeckGeos = [];
+    this.cloudDeckMats = [];
   }
 }

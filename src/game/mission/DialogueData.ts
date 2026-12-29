@@ -1,3 +1,4 @@
+import { DialogueChoiceState, DialogueTone } from '../types';
 import { DialogueScriptLine } from './DialogueTypes';
 
 export const MISSION1_PARTA_OPENING_CUTSCENE: DialogueScriptLine[] = [
@@ -57,6 +58,62 @@ export const MISSION1_PARTA_WAKE_COMMS: DialogueScriptLine = {
   text: "Can you hear me? Don't panic. You're safe. Okay, you're not safe, but you're alive, and that's a start. They call you Phonix. I'm going to get you out.",
 };
 
+export const MISSION1_HALE_NAME_CHOICE: DialogueChoiceState = {
+  id: 'm1-hale-name-choice',
+  promptSpeaker: 'HALE',
+  promptLabel: "They call you Phonix. I'm going to get you out.",
+  options: [
+    { tone: 'spark', label: 'SPARK', text: 'Phonix. ...I like it.' },
+    { tone: 'ash', label: 'ASH', text: 'Did somebody lose a bet when they named me?' },
+    { tone: 'flame', label: 'FLAME', text: "Who's 'they'?" },
+  ],
+};
+
+export const MISSION1_HALE_NAME_REPLIES: Record<DialogueTone, DialogueScriptLine[]> = {
+  spark: [
+    {
+      id: 'm1-hale-reply-spark-1',
+      speaker: 'PHONIX',
+      mode: 'cutscene',
+      text: 'Phonix. ...I like it.',
+    },
+    {
+      id: 'm1-hale-reply-spark-2',
+      speaker: 'HALE',
+      mode: 'cutscene',
+      text: 'Good. Hold onto that.',
+    },
+  ],
+  ash: [
+    {
+      id: 'm1-hale-reply-ash-1',
+      speaker: 'PHONIX',
+      mode: 'cutscene',
+      text: 'Did somebody lose a bet when they named me?',
+    },
+    {
+      id: 'm1-hale-reply-ash-2',
+      speaker: 'HALE',
+      mode: 'cutscene',
+      text: "...Someone's feeling better already.",
+    },
+  ],
+  flame: [
+    {
+      id: 'm1-hale-reply-flame-1',
+      speaker: 'PHONIX',
+      mode: 'cutscene',
+      text: "Who's 'they'?",
+    },
+    {
+      id: 'm1-hale-reply-flame-2',
+      speaker: 'HALE',
+      mode: 'cutscene',
+      text: 'Later. I promise. Move.',
+    },
+  ],
+};
+
 export const MISSION1_PARTA_FLIGHT_LOCKED_COMMS: DialogueScriptLine = {
   id: 'm1a-comms-no-flight',
   speaker: 'HALE',
@@ -111,6 +168,50 @@ export const MISSION1_PARTB_BRIAN_LINE_1: DialogueScriptLine = {
   text: "So you're the upgrade. Huh. Thought you'd be taller.",
 };
 
+export const MISSION1_BRIAN_CHOICE: DialogueChoiceState = {
+  id: 'm1-brian-freeze-choice',
+  promptSpeaker: 'BRIAN',
+  promptLabel: "So you're the upgrade. Huh. Thought you'd be taller.",
+  options: [
+    { tone: 'spark', label: 'SPARK', text: "Thought you'd be nicer." },
+    { tone: 'ash', label: 'ASH', text: "Thought you'd be faster." },
+    { tone: 'flame', label: 'FLAME', text: '[Reach for Brian]' },
+  ],
+};
+
+export const MISSION1_BRIAN_REPLIES: Record<DialogueTone, DialogueScriptLine[]> = {
+  spark: [
+    {
+      id: 'm1-brian-reply-spark-1',
+      speaker: 'PHONIX',
+      mode: 'cutscene',
+      text: "Thought you'd be nicer.",
+    },
+  ],
+  ash: [
+    {
+      id: 'm1-brian-reply-ash-1',
+      speaker: 'PHONIX',
+      mode: 'cutscene',
+      text: "Thought you'd be faster.",
+    },
+    {
+      id: 'm1-brian-reply-ash-2',
+      speaker: 'BRIAN',
+      mode: 'cutscene',
+      text: '...Okay. That one stung.',
+    },
+  ],
+  flame: [
+    {
+      id: 'm1-brian-reply-flame-1',
+      speaker: 'PHONIX',
+      mode: 'cutscene',
+      text: '(You lunge forward—your fingers close on frozen air.)',
+    },
+  ],
+};
+
 export const MISSION1_PARTB_BRIAN_LINE_2: DialogueScriptLine = {
   id: 'm1b-brian-2',
   speaker: 'BRIAN',
@@ -148,23 +249,69 @@ export const MISSION2_PARTA_MARK_INTRO_LINES: DialogueScriptLine[] = [
     audioId: 'vo_m2a_mark_01',
     text: "Six years. Six years I bled for this company. And the day they finally make something that doesn't bleed, they schedule me for disposal.",
   },
-  {
-    id: 'm2a-mark-intro-2',
-    speaker: 'PHONIX',
-    mode: 'cutscene',
-    cameraShotId: 'phonix_standoff',
-    audioId: 'vo_m2a_phonix_01',
-    text: "I didn't ask to be made.",
-  },
-  {
-    id: 'm2a-mark-intro-3',
-    speaker: 'MARK',
-    mode: 'cutscene',
-    cameraShotId: 'mark_closeup',
-    audioId: 'vo_m2a_mark_02',
-    text: 'Neither did I. Nothing personal.',
-  },
 ];
+
+export const MISSION2_MARK_CHOICE: DialogueChoiceState = {
+  id: 'm2-mark-spire-choice',
+  promptSpeaker: 'MARK',
+  promptLabel: "Six years. Six years I bled for this company.",
+  options: [
+    { tone: 'spark', label: 'SPARK', text: "I'm not here to replace you." },
+    { tone: 'ash', label: 'ASH', text: 'Can we skip to the part where you hit me?' },
+    { tone: 'flame', label: 'FLAME', text: "I didn't ask to be made." },
+  ],
+};
+
+export const MISSION2_MARK_REPLIES: Record<DialogueTone, DialogueScriptLine[]> = {
+  spark: [
+    {
+      id: 'm2-mark-reply-spark-1',
+      speaker: 'PHONIX',
+      mode: 'cutscene',
+      cameraShotId: 'phonix_standoff',
+      text: "I'm not here to replace you.",
+    },
+    {
+      id: 'm2-mark-reply-spark-2',
+      speaker: 'MARK',
+      mode: 'cutscene',
+      cameraShotId: 'mark_closeup',
+      text: "Doesn't matter. Nothing personal.",
+    },
+  ],
+  ash: [
+    {
+      id: 'm2-mark-reply-ash-1',
+      speaker: 'PHONIX',
+      mode: 'cutscene',
+      cameraShotId: 'phonix_standoff',
+      text: 'Can we skip to the part where you hit me?',
+    },
+    {
+      id: 'm2-mark-reply-ash-2',
+      speaker: 'MARK',
+      mode: 'cutscene',
+      cameraShotId: 'mark_closeup',
+      text: "Doesn't matter. Nothing personal.",
+    },
+  ],
+  flame: [
+    {
+      id: 'm2-mark-reply-flame-1',
+      speaker: 'PHONIX',
+      mode: 'cutscene',
+      cameraShotId: 'phonix_standoff',
+      text: "I didn't ask to be made.",
+    },
+    {
+      id: 'm2-mark-reply-flame-2',
+      speaker: 'MARK',
+      mode: 'cutscene',
+      cameraShotId: 'mark_closeup',
+      text: "Doesn't matter. Nothing personal.",
+    },
+  ],
+};
 
 export const MISSION2_PARTA_OVERPOWER_LINES: DialogueScriptLine[] = [
   {
@@ -337,13 +484,13 @@ export function getHaleHideoutAdviceLine(
       text: "You've crossed paths with all four of them now. Sit down when you're ready—there's something about Genesis and Sublevel -30 I should have told you from the start.",
     };
   }
-  if (!completedAct2.includes('dead_air')) {
+  if (completedAct2.length === 0) {
     return {
-      id: 'hideout-hale-advice-drake',
+      id: 'hideout-hale-advice-any',
       speaker: 'HALE',
       mode: 'cutscene',
-      audioId: 'vo_hideout_advice_drake',
-      text: "Drake's acoustic signature spiked at Meridian Arena. Start there—and grab any KILLA drives you spot in the city so we know what Voss is burying.",
+      audioId: 'vo_hideout_advice_any',
+      text: "All four signals are live on your map—Drake in Arena Quarter, Emily in Harbor Rail Yards, Kai in Lowell District, and Brian on the Meridian Skyway. Hit them in any order.",
     };
   }
   if (collectedFilesCount < 5) {
@@ -352,7 +499,7 @@ export function getHaleHideoutAdviceLine(
       speaker: 'HALE',
       mode: 'cutscene',
       audioId: 'vo_hideout_advice_leads',
-      text: "With Dead Air stabilized, Emily's at Maglev Station, Kai's signal is circling Lowell District, and Brian was last clocked on the Meridian Skyway.",
+      text: "Check the Mission Board for the remaining Vault key fragments, and grab any KILLA drives you spot across Meridian City.",
     };
   }
   return {
@@ -360,7 +507,7 @@ export function getHaleHideoutAdviceLine(
     speaker: 'HALE',
     mode: 'cutscene',
     audioId: 'vo_hideout_advice_files',
-    text: "Check the Mission Board for the remaining leads, and spend your Embers at the rig—we're running out of quiet nights in Meridian City.",
+    text: "Check the Mission Board for the remaining leads, and spend your Kindling at the rig—we're running out of quiet nights in Meridian City.",
   };
 }
 

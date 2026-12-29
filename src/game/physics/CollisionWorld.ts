@@ -59,6 +59,15 @@ const WALKABLE_GROUND_TAGS = new Set<string>([
   'roundabout-island',
   'ground',
   'surface',
+  'skyway',
+  'skyway-deck',
+  'skyway-barrier',
+  'skyway-tunnel-floor',
+  'skyway-tunnel-roof',
+  'skyway-tower',
+  'skyway-anchor',
+  'skyway-vehicle',
+  'skyway-collapse-chunk',
 ]);
 
 const NON_STANDABLE_TAGS = new Set<string>([
@@ -281,7 +290,7 @@ export class CollisionWorld {
     width: number,
     height: number,
     depth: number,
-    options?: { blockCamera?: boolean; tag?: string },
+    options?: { blockCamera?: boolean; tag?: string; ignoreForGround?: boolean },
   ): void {
     const hw = width * 0.5;
     const hd = depth * 0.5;
@@ -295,7 +304,129 @@ export class CollisionWorld {
       maxZ: cz + hd,
       blockCamera: options?.blockCamera ?? true,
       tag: options?.tag,
+      ignoreForGround: options?.ignoreForGround,
     });
+  }
+
+  /**
+   * Adds a Y-axis-oriented box (OBB in XZ, [minY, maxY] in Y) indexed by its
+   * tight world-space AABB inside the 32m chunk spatial grid.
+   */
+  public addOrientedBox(
+    id: string,
+    cx: number,
+    minY: number,
+    cz: number,
+    halfW: number,
+    height: number,
+    halfD: number,
+    yaw: number,
+    options?: { blockCamera?: boolean; tag?: string; ignoreForGround?: boolean },
+  ): void {
+    const cos = Math.abs(Math.cos(yaw));
+    const sin = Math.abs(Math.sin(yaw));
+    const extX = halfW * cos + halfD * sin;
+    const extZ = halfW * sin + halfD * cos;
+    this.addBox({
+      id,
+      minX: cx - extX,
+      maxX: cx + extX,
+      minY,
+      maxY: minY + height,
+      minZ: cz - extZ,
+      maxZ: cz + extZ,
+      blockCamera: options?.blockCamera ?? true,
+      tag: options?.tag,
+      ignoreForGround: options?.ignoreForGround,
+      yaw,
+      cx,
+      cz,
+      halfW,
+      halfD,
+    });
+  }
+
+  public updateOrientedBox(
+    id: string,
+    cx: number,
+    minY: number,
+    cz: number,
+    halfW: number,
+    height: number,
+    halfD: number,
+    yaw: number,
+  ): void {
+    const box = this.colliderMap.get(id);
+    if (!box) return;
+    const cos = Math.abs(Math.cos(yaw));
+    const sin = Math.abs(Math.sin(yaw));
+    const extX = halfW * cos + halfD * sin;
+    const extZ = halfW * sin + halfD * cos;
+    const minX = cx - extX;
+    const maxX = cx + extX;
+    const minZ = cz - extZ;
+    const maxZ = cz + extZ;
+    const nextIsLarge = extX * 2 > LARGE_SPAN_THRESHOLD || extZ * 2 > LARGE_SPAN_THRESHOLD;
+    const gMinX = Math.floor(minX / SPATIAL_CELL_SIZE);
+    const gMaxX = Math.floor(maxX / SPATIAL_CELL_SIZE);
+    const gMinZ = Math.floor(minZ / SPATIAL_CELL_SIZE);
+    const gMaxZ = Math.floor(maxZ / SPATIAL_CELL_SIZE);
+
+    box.yaw = yaw;
+    box.cx = cx;
+    box.cz = cz;
+    box.halfW = halfW;
+    box.halfD = halfD;
+    box.minY = minY;
+    box.maxY = minY + height;
+
+    if (
+      box.isLarge === nextIsLarge &&
+      (nextIsLarge ||
+        (box.gMinX === gMinX &&
+          box.gMaxX === gMaxX &&
+          box.gMinZ === gMinZ &&
+          box.gMaxZ === gMaxZ))
+    ) {
+      box.minX = minX;
+      box.maxX = maxX;
+      box.minZ = minZ;
+      box.maxZ = maxZ;
+      return;
+    }
+
+    this.removeFromSpatialIndex(box);
+    box.minX = minX;
+    box.maxX = maxX;
+    box.minZ = minZ;
+    box.maxZ = maxZ;
+    this.insertIntoSpatialIndex(box);
+  }
+
+  public getColliderBox(id: string): ColliderBox | undefined {
+    return this.colliderMap.get(id);
+  }
+
+  public translateBox(id: string, dx: number, dz: number): boolean {
+    const box = this.colliderMap.get(id);
+    if (!box) return false;
+    this.removeFromSpatialIndex(box);
+    box.minX += dx;
+    box.maxX += dx;
+    box.minZ += dz;
+    box.maxZ += dz;
+    if (box.cx !== undefined) box.cx += dx;
+    if (box.cz !== undefined) box.cz += dz;
+    this.insertIntoSpatialIndex(box);
+    return true;
+  }
+
+  public getAllColliders(): readonly ColliderBox[] {
+    return this.colliders;
+  }
+
+  public queryCollidersInRadius(x: number, z: number, radius: number): ColliderBox[] {
+    return this.queryAABB(x - radius, x + radius, z - radius, z + radius).slice();
   }
 
   public setBoxEnabled(id: string, enabled: boolean): void {
@@ -409,7 +540,7 @@ export class CollisionWorld {
 
     for (let i = 0; i < nearby.length; i++) {
       const box = nearby[i];
-      if (!box.enabled) continue;
+      if (!box.enabled || box.ignoreForGround) continue;
       if (ignoreColliderId && box.id === ignoreColliderId) continue;
       if (walkableOnly) {
         if (!box.tag || !WALKABLE_GROUND_TAGS.has(box.tag)) {
@@ -419,8 +550,8 @@ export class CollisionWorld {
         if (box.tag && NON_STANDABLE_TAGS.has(box.tag)) {
           continue;
         }
-        const spanX = box.maxX - box.minX;
-        const spanZ = box.maxZ - box.minZ;
+        const spanX = box.halfW !== undefined ? box.halfW * 2 : box.maxX - box.minX;
+        const spanZ = box.halfD !== undefined ? box.halfD * 2 : box.maxZ - box.minZ;
         if (Math.min(spanX, spanZ) < 0.25 && box.maxY - box.minY > 1.5) {
           continue;
         }
@@ -428,13 +559,36 @@ export class CollisionWorld {
       if (box.maxY > maxReachY || box.maxY <= bestY) {
         continue;
       }
-      // Circle vs AABB overlap in XZ
-      const closestX = Math.max(box.minX, Math.min(x, box.maxX));
-      const closestZ = Math.max(box.minZ, Math.min(z, box.maxZ));
-      const dx = x - closestX;
-      const dz = z - closestZ;
-      if (dx * dx + dz * dz <= footRadius * footRadius) {
-        bestY = box.maxY;
+      // Circle vs oriented-or-AABB overlap in XZ
+      if (
+        box.yaw !== undefined &&
+        box.yaw !== 0 &&
+        box.cx !== undefined &&
+        box.cz !== undefined &&
+        box.halfW !== undefined &&
+        box.halfD !== undefined
+      ) {
+        const rx = x - box.cx;
+        const rz = z - box.cz;
+        const cos = Math.cos(box.yaw);
+        const sin = Math.sin(box.yaw);
+        const lx = rx * cos - rz * sin;
+        const lz = rx * sin + rz * cos;
+        const clx = Math.max(-box.halfW, Math.min(lx, box.halfW));
+        const clz = Math.max(-box.halfD, Math.min(lz, box.halfD));
+        const dx = lx - clx;
+        const dz = lz - clz;
+        if (dx * dx + dz * dz <= footRadius * footRadius) {
+          bestY = box.maxY;
+        }
+      } else {
+        const closestX = Math.max(box.minX, Math.min(x, box.maxX));
+        const closestZ = Math.max(box.minZ, Math.min(z, box.maxZ));
+        const dx = x - closestX;
+        const dz = z - closestZ;
+        if (dx * dx + dz * dz <= footRadius * footRadius) {
+          bestY = box.maxY;
+        }
       }
     }
 
@@ -478,6 +632,60 @@ export class CollisionWorld {
         }
         // Ignore overhangs strictly above the character's head
         if (box.minY >= playerTop - 0.05) {
+          continue;
+        }
+
+        // Oriented box push-out in local XZ frame
+        if (
+          box.yaw !== undefined &&
+          box.yaw !== 0 &&
+          box.cx !== undefined &&
+          box.cz !== undefined &&
+          box.halfW !== undefined &&
+          box.halfD !== undefined
+        ) {
+          const rx = position.x - box.cx;
+          const rz = position.z - box.cz;
+          const cos = Math.cos(box.yaw);
+          const sin = Math.sin(box.yaw);
+          const lx = rx * cos - rz * sin;
+          const lz = rx * sin + rz * cos;
+          const clx = Math.max(-box.halfW, Math.min(lx, box.halfW));
+          const clz = Math.max(-box.halfD, Math.min(lz, box.halfD));
+          const dlx = lx - clx;
+          const dlz = lz - clz;
+          const dSq = dlx * dlx + dlz * dlz;
+          if (dSq < radius * radius) {
+            collidedHorizontal = true;
+            let nlx = 0;
+            let nlz = 0;
+            let overlap = 0;
+            if (dSq > 1e-8) {
+              const dist = Math.sqrt(dSq);
+              overlap = radius - dist;
+              nlx = dlx / dist;
+              nlz = dlz / dist;
+            } else {
+              const penX = box.halfW - Math.abs(lx);
+              const penZ = box.halfD - Math.abs(lz);
+              if (penX < penZ) {
+                nlx = lx >= 0 ? 1 : -1;
+                overlap = penX + radius;
+              } else {
+                nlz = lz >= 0 ? 1 : -1;
+                overlap = penZ + radius;
+              }
+            }
+            const wnx = nlx * cos + nlz * sin;
+            const wnz = -nlx * sin + nlz * cos;
+            position.x += wnx * overlap;
+            position.z += wnz * overlap;
+            const vn = velocity.x * wnx + velocity.z * wnz;
+            if (vn < 0) {
+              velocity.x -= vn * wnx;
+              velocity.z -= vn * wnz;
+            }
+          }
           continue;
         }
 

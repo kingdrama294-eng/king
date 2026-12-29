@@ -128,13 +128,24 @@ export class EnemyEntity implements DamageableTarget {
   public readonly patrolPoints: THREE.Vector3[];
 
   public health: number;
-  public readonly maxHealth: number;
+  public maxHealth: number;
   public aiState: EnemyAIState = 'Patrolling';
   public facingYaw = 0;
 
-  // Telekinesis & combat state
+  // Telekinesis & Starting Kit combat properties
   public isHeld = false;
   public isThrown = false;
+  public nonLethalThrowFlag = false;
+  public armor = 0;
+  public maxArmor = 0;
+  public guardActive = false;
+  public shieldActive = false;
+  public readonly weakPointOffset = new THREE.Vector3(0, 1.48, 0);
+  public grabbable = true;
+  public isHidden = false;
+  public isDiscardPlaceholder = false;
+  public burnTimer = 0;
+  private burnTickAccum = 0;
   public overloadTimer = 0;
   public staggerTimer = 0;
   public awareness = 0;
@@ -402,22 +413,137 @@ export class EnemyEntity implements DamageableTarget {
     }
   }
 
+  public applyBurn(durationSec: number): void {
+    this.burnTimer = Math.max(this.burnTimer, durationSec);
+  }
+
+  public stunNonLethal(durationSec = 3.0): void {
+    if (this.aiState === 'Defeated' || this.aiState === 'KnockedOut') return;
+    this.isHeld = false;
+    this.isThrown = false;
+    this.nonLethalThrowFlag = false;
+    this.staggerTimer = Math.max(this.staggerTimer, durationSec);
+    if (this.health <= 1) {
+      this.aiState = 'Stunned';
+      this.velocity.set(0, 0, 0);
+    }
+    this.particles.emitBurst(
+      new THREE.Vector3(this.position.x, this.position.y + this.stats.height * 0.85, this.position.z),
+      8,
+      0xfbbf24,
+      3.5,
+      0.35,
+      4.0,
+      0.8,
+    );
+  }
+
+  /**
+   * Sungaze helper: melts armor smoothly without Blaze Fist, breaks shields on Daybreak,
+   * and strictly stuns/knocks out guards (never lethal).
+   */
+  public applySungazeHit(
+    damage: number,
+    armorMelt: number,
+    breaksShield: boolean,
+    staggerSec: number,
+  ): { armorBroken: boolean; shieldBroken: boolean; knockedOut: boolean } {
+    let armorBroken = false;
+    let shieldBroken = false;
+    let knockedOut = false;
+
+    if (!this.isAlive() || this.isHeld) {
+      return { armorBroken, shieldBroken, knockedOut };
+    }
+
+    if (this.shieldActive) {
+      if (breaksShield) {
+        this.shieldActive = false;
+        shieldBroken = true;
+        this.particles.emitBurst(this.position, 18, 0x38bdf8, 6.5, 0.4, 0.9, 0.8);
+        this.sound.playHeavyChunkHit();
+      } else {
+        this.staggerTimer = Math.max(this.staggerTimer, Math.min(0.2, staggerSec));
+        this.sound.playGuardDeflect();
+        return { armorBroken, shieldBroken, knockedOut };
+      }
+    }
+
+    if (this.armor > 0 && armorMelt > 0) {
+      this.armor = Math.max(0, this.armor - armorMelt);
+      if (this.armor === 0) {
+        armorBroken = true;
+        this.particles.emitBurst(this.position, 16, 0xff8c1a, 6.0, 0.42, 0.8, 0.85);
+        this.sound.playHeavyChunkHit();
+      }
+    }
+
+    if (staggerSec > 0) {
+      this.staggerTimer = Math.max(this.staggerTimer, staggerSec);
+    }
+
+    // Apply damage while preserving non-lethal knockout rule on guards
+    const effDmg = this.armor > 0 ? damage * 0.4 : damage;
+    this.health = Math.max(0, this.health - effDmg);
+
+    if (this.health <= 0) {
+      if (this.nonLethalOnly) {
+        this.knockOut();
+        knockedOut = true;
+      } else {
+        this.health = 0;
+        this.aiState = 'Defeated';
+        this.callbacks.onDefeated(this);
+      }
+    }
+    return { armorBroken, shieldBroken, knockedOut };
+  }
+
   public onDamage(event: DamageEvent): void {
     if (!this.isAlive()) return;
-
-    const resist =
-      event.sourceAbility === 'telekinesis_impact'
-        ? 1.0
-        : this.stats.damageMultiplier;
-    const finalDamage = Math.max(1, Math.round(event.amount * resist));
-    this.health = Math.max(0, this.health - finalDamage);
-    this.lastAttackedAt = 0;
 
     const hitVec = new THREE.Vector3(
       event.hitPoint.x,
       event.hitPoint.y,
       event.hitPoint.z,
     );
+
+    // Shielded enemies (e.g. Shielded Dummy / Drone-type) deflect standard attacks unless shattered by Phoenix Cry
+    if (this.shieldActive && !event.isHeavyBreak) {
+      this.particles.emitBurst(hitVec, 10, 0x38bdf8, 4.5, 0.28, 3.0, 0.6);
+      this.sound.playGuardDeflect();
+      return;
+    }
+
+    // Armored enemies require Blaze Fist or dive-charged heavy break to shatter armor
+    let armorDamageMult = 1.0;
+    if (this.armor > 0) {
+      if (event.isHeavyBreak) {
+        this.armor = 0;
+        this.particles.emitBurst(hitVec, 18, 0xffaa00, 7.2, 0.45, 9.0, 1.5);
+        this.sound.playHeavyChunkHit();
+        this.staggerTimer = Math.max(this.staggerTimer, 0.9);
+      } else {
+        armorDamageMult = 0.25;
+        this.armor = Math.max(0, this.armor - Math.round(event.amount * 0.15));
+        this.particles.emitBurst(hitVec, 6, 0x94a3b8, 3.8, 0.22, 5.0, 0.6);
+      }
+    }
+
+    // Guarded enemies reduce incoming damage until broken
+    if (this.guardActive && event.isHeavyBreak) {
+      this.guardActive = false;
+      this.staggerTimer = Math.max(this.staggerTimer, 1.0);
+    }
+    const guardMult = this.guardActive ? 0.35 : 1.0;
+
+    const resist =
+      event.sourceAbility === 'telekinesis_impact'
+        ? 1.0
+        : this.stats.damageMultiplier;
+    const finalDamage = Math.max(1, Math.round(event.amount * resist * armorDamageMult * guardMult));
+    this.health = Math.max(0, this.health - finalDamage);
+    this.lastAttackedAt = 0;
 
     if (event.sourceAbility === 'lightning') {
       this.overloadTimer = 1.4;
@@ -429,23 +555,27 @@ export class EnemyEntity implements DamageableTarget {
     } else {
       this.staggerTimer = Math.max(
         this.staggerTimer,
-        this.enemyClass === 'heavy' ? 0.18 : 0.34,
+        event.isHeavyBreak ? 0.65 : this.enemyClass === 'heavy' ? 0.18 : 0.34,
       );
-      this.particles.emitBurst(hitVec, 10, 0xf87171, 5.2, 0.35, 9.0, 1.2);
+      this.particles.emitBurst(hitVec, 10, event.isHeavyBreak ? 0xff7b00 : 0xf87171, 5.2, 0.35, 9.0, 1.2);
     }
 
     // Knockback on non-held ground targets
     if (!this.isHeld && !this.isThrown) {
-      const kbScale = this.enemyClass === 'heavy' ? 2.4 : 4.6;
+      const kbScale = event.isHeavyBreak ? 10.5 : this.enemyClass === 'heavy' ? 2.4 : 4.6;
       this.velocity.x += event.direction.x * kbScale;
       this.velocity.z += event.direction.z * kbScale;
+      if (event.isHeavyBreak) {
+        this.velocity.y = Math.max(this.velocity.y, 4.2);
+      }
     }
 
     if (this.health <= 0) {
       this.isHeld = false;
       this.isThrown = false;
       this.hudSprite.visible = false;
-      if (this.nonLethalOnly) {
+      if (this.nonLethalOnly || this.nonLethalThrowFlag) {
+        this.nonLethalThrowFlag = false;
         this.aiState = 'Stunned';
         this.velocity.set(0, 0, 0);
         this.sound?.playImpactCrash(this.position, false);
@@ -583,6 +713,27 @@ export class EnemyEntity implements DamageableTarget {
       this.attackCooldownTimer = Math.max(0, this.attackCooldownTimer - dt);
     }
 
+    // Burn DOT tick (orange flame particles, non-lethal friendly)
+    if (this.burnTimer > 0 && this.isAlive()) {
+      this.burnTimer = Math.max(0, this.burnTimer - dt);
+      this.burnTickAccum += dt;
+      if (this.burnTickAccum >= 0.48) {
+        this.burnTickAccum = 0;
+        this.particles.emitBurst(
+          new THREE.Vector3(this.position.x, this.position.y + 1.15, this.position.z),
+          4,
+          0xff7b00,
+          2.6,
+          0.26,
+          2.0,
+          0.5,
+        );
+        if (this.health > 4) {
+          this.health = Math.max(1, this.health - 4);
+        }
+      }
+    }
+
     // 2. Telekinesis held or thrown physics override
     if (this.isHeld) {
       this.rig.root.position.copy(this.position);
@@ -638,6 +789,7 @@ export class EnemyEntity implements DamageableTarget {
 
       if (res.grounded && Math.hypot(this.velocity.x, this.velocity.z) < 2.2) {
         this.isThrown = false;
+        this.nonLethalThrowFlag = false;
         this.velocity.set(0, 0, 0);
       }
 

@@ -22,7 +22,11 @@ import {
   WeatherOverride,
   WorldDiscoveryState,
 } from '../game/types';
-import { HIGHWAY_NETWORK_POLYLINES } from '../game/world/RoadNetwork';
+import { getFutureExpansionGates, PHONIX_ROAD_GRAPH } from '../game/world/RoadGraph';
+import { WORLD_DISTRICTS } from '../game/world/WorldPlan';
+import { BALANCE } from '../game/config/BalanceConfig';
+import { loadStorySave } from '../game/mission/StorySave';
+import { getUndergroundVolume } from '../game/world/UndergroundPlan';
 import {
   DISCOVERY_LOCATIONS,
   REGION_DEFINITIONS,
@@ -34,6 +38,7 @@ interface WorldMapModalProps {
   onClose: () => void;
   onFastTravel: (locationId: string) => void;
   onFastTravelHouse: (houseId: string) => void;
+  onFastTravelNest?: () => void;
   onSetActiveHome: (houseId: string) => void;
   onAdvanceTime: () => void;
   onSetNightModeOverride?: (mode: NightModeOverride) => void;
@@ -105,6 +110,7 @@ export function WorldMapModal({
   onClose,
   onFastTravel,
   onFastTravelHouse,
+  onFastTravelNest,
   onSetActiveHome,
   onAdvanceTime,
   onSetNightModeOverride,
@@ -112,6 +118,7 @@ export function WorldMapModal({
   onStartFlightChallenge,
   onToggleRevealFiles,
 }: WorldMapModalProps) {
+  const isMissionActive = telemetry.mission.mode !== 'open_world';
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [selectedLocId, setSelectedLocId] = useState<string>(
     'loc-central-plaza',
@@ -136,6 +143,8 @@ export function WorldMapModal({
     [selectedLocId],
   );
   const railPolyline = useMemo(() => getRailMapPolyline(), []);
+  const roadEdges = useMemo(() => PHONIX_ROAD_GRAPH.getEdges(), []);
+  const expansionGates = useMemo(() => getFutureExpansionGates(), []);
   const currentRegionDef = useMemo(
     () =>
       REGION_DEFINITIONS.find((r) => r.id === world.currentRegionId) ??
@@ -159,32 +168,37 @@ export function WorldMapModal({
     ctx.fillStyle = '#060d18';
     ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
 
-    // 2. Region zone fills & borders
-    for (const reg of REGION_DEFINITIONS) {
-      const topLeft = worldToMap(reg.bounds.minX, reg.bounds.minZ);
-      const botRight = worldToMap(reg.bounds.maxX, reg.bounds.maxZ);
-      const rw = botRight.mx - topLeft.mx;
-      const rh = botRight.my - topLeft.my;
-
+    // 2. WorldPlan District Polygons (active tinted, reserved fogged as UNEXPLORED)
+    for (const dist of WORLD_DISTRICTS) {
+      const poly = dist.polygon;
+      if (poly.length < 3) continue;
       ctx.save();
-      ctx.globalAlpha = reg.id === world.currentRegionId ? 0.42 : 0.26;
-      ctx.fillStyle = reg.mapColor;
-      ctx.fillRect(topLeft.mx, topLeft.my, rw, rh);
-      ctx.restore();
-
+      ctx.beginPath();
+      poly.forEach((pt, idx) => {
+        const p = worldToMap(pt.x, pt.z);
+        if (idx === 0) ctx.moveTo(p.mx, p.my);
+        else ctx.lineTo(p.mx, p.my);
+      });
+      ctx.closePath();
+      ctx.globalAlpha = dist.status === 'reserved' ? 0.56 : 0.42;
+      ctx.fillStyle = dist.status === 'reserved' ? '#0b1220' : dist.palette.mapHex;
+      ctx.fill();
+      ctx.globalAlpha = dist.status === 'reserved' ? 0.65 : 0.6;
       ctx.strokeStyle =
-        reg.id === world.currentRegionId
-          ? reg.accentColor
-          : 'rgba(148, 163, 184, 0.3)';
-      ctx.lineWidth = reg.id === world.currentRegionId ? 2 : 1;
-      ctx.strokeRect(topLeft.mx, topLeft.my, rw, rh);
+        dist.status === 'reserved'
+          ? 'rgba(245, 158, 11, 0.5)'
+          : dist.bossColorHex ?? 'rgba(148, 163, 184, 0.45)';
+      ctx.lineWidth = dist.status === 'reserved' ? 1.2 : 1.1;
+      if (dist.status === 'reserved') ctx.setLineDash([6, 4]);
+      ctx.stroke();
+      ctx.restore();
     }
 
     // 3. Coastal Sapphire Bay shoreline ocean fill (x < -100, z > shoreline)
     ctx.save();
     ctx.beginPath();
     let started = false;
-    for (let x = WORLD_COUNTRY_BOUNDS.minX; x <= -100; x += 48) {
+    for (let x = WORLD_COUNTRY_BOUNDS.minX; x <= -100; x += 96) {
       const shoreZ =
         515 + Math.sin(x * 0.011) * 32 + Math.cos(x * 0.024) * 14;
       const p = worldToMap(x, shoreZ);
@@ -224,10 +238,10 @@ export function WorldMapModal({
     ctx.stroke();
     ctx.restore();
 
-    // 5. Coordinate grid lines (every 400m across ±2000m)
+    // 5. Coordinate grid lines (every 600m across ±3600m)
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
     ctx.lineWidth = 1;
-    for (let g = -2000; g <= 2000; g += 400) {
+    for (let g = -3600; g <= 3600; g += 600) {
       const gx = worldToMap(g, 0).mx;
       const gz = worldToMap(0, g).my;
       ctx.beginPath();
@@ -252,39 +266,47 @@ export function WorldMapModal({
       cenBoxBR.my - cenBoxTL.my,
     );
 
-    // 7. Highway & Road Network Polylines (differentiated by hierarchy)
-    for (const road of HIGHWAY_NETWORK_POLYLINES) {
+    // 7. Unified Road Network from PHONIX_ROAD_GRAPH (Skyway, Avenues, Spurs)
+    for (const edge of roadEdges) {
+      const pts = edge.points;
+      if (pts.length < 2) continue;
       ctx.save();
       ctx.beginPath();
-      road.points.forEach((pt, idx) => {
+      pts.forEach((pt, idx) => {
         const p = worldToMap(pt.x, pt.z);
         if (idx === 0) ctx.moveTo(p.mx, p.my);
         else ctx.lineTo(p.mx, p.my);
       });
       const isMinorStreet =
-        road.category === 'residential' ||
-        road.category === 'service' ||
-        road.category === 'street';
-      ctx.strokeStyle =
-        road.kind === 'highway'
+        edge.def.roadType === 'residential' ||
+        edge.def.roadType === 'service' ||
+        edge.def.roadType === 'street';
+      ctx.strokeStyle = edge.def.skywayLink
+        ? '#facc15'
+        : edge.def.roadType === 'highway'
           ? '#e2e8f0'
-          : road.kind === 'dirt'
+          : edge.def.roadType === 'dirt'
             ? '#a16207'
             : isMinorStreet
               ? '#64748b'
               : '#cbd5e1';
-      ctx.lineWidth =
-        road.kind === 'highway' ? 3.3 : isMinorStreet ? 1.35 : 2.1;
-      if (road.kind === 'dirt') ctx.setLineDash([4, 3]);
+      ctx.lineWidth = edge.def.skywayLink
+        ? 3.1
+        : edge.def.roadType === 'highway'
+          ? 2.8
+          : isMinorStreet
+            ? 1.15
+            : 1.9;
+      if (edge.def.roadType === 'dirt') ctx.setLineDash([4, 3]);
       ctx.stroke();
-
-      if (road.kind === 'highway') {
-        ctx.strokeStyle = '#f59e0b';
-        ctx.lineWidth = 1;
-        ctx.setLineDash([5, 5]);
-        ctx.stroke();
-      }
       ctx.restore();
+    }
+
+    // 7a. Future expansion barrier gate markers on outer spurs
+    for (const g of expansionGates) {
+      const gp = worldToMap(g.x, g.z);
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(gp.mx - 3, gp.my - 3, 6, 6);
     }
 
     // 7b. Countrywide Rail Loop (surface/bridge solid cyan vs underground dashed)
@@ -321,16 +343,27 @@ export function WorldMapModal({
       }
     }
 
-    // 9. Region Names
-    ctx.font = '600 11px Inter, system-ui, sans-serif';
+    // 9. WorldPlan District Names & Unexplored Reserved Labels
+    ctx.font = '600 9.5px Inter, system-ui, sans-serif';
     ctx.textAlign = 'center';
-    for (const reg of REGION_DEFINITIONS) {
-      const c = worldToMap(reg.center.x, reg.center.z);
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.8)';
-      const txtW = ctx.measureText(reg.name.toUpperCase()).width + 12;
-      ctx.fillRect(c.mx - txtW * 0.5, c.my - 18, txtW, 17);
-      ctx.fillStyle = reg.accentColor;
-      ctx.fillText(reg.name.toUpperCase(), c.mx, c.my - 6);
+    for (const dist of WORLD_DISTRICTS) {
+      if (dist.status === 'active' && zoomLevel < 1.5 && dist.id === 'storm_drains') continue;
+      const c = worldToMap(dist.center.x, dist.center.z);
+      const label =
+        dist.status === 'reserved'
+          ? 'UNEXPLORED'
+          : dist.name.toUpperCase();
+      ctx.fillStyle =
+        dist.status === 'reserved'
+          ? 'rgba(15, 23, 42, 0.85)'
+          : 'rgba(15, 23, 42, 0.78)';
+      const txtW = ctx.measureText(label).width + 10;
+      ctx.fillRect(c.mx - txtW * 0.5, c.my - 12, txtW, 14);
+      ctx.fillStyle =
+        dist.status === 'reserved'
+          ? '#94a3b8'
+          : dist.bossColorHex ?? '#e2e8f0';
+      ctx.fillText(label, c.mx, c.my - 2);
     }
 
     // 10. Sector Landmarks (discovered vs hidden '?')
@@ -650,7 +683,32 @@ export function WorldMapModal({
       ctx.restore();
     }
 
-    // 10d. Hale's Hideout Subway Entrance (-93.6, 56)
+    // 10c. Canon Boss District Labels (color-coded to each hero)
+    {
+      const canonDistricts: { name: string; color: string; x: number; z: number }[] = [
+        { name: 'ARENA QUARTER', color: '#a855f7', x: -62, z: -315 },
+        { name: 'HARBOR RAIL YARDS', color: '#14b8a6', x: 145, z: -55 },
+        { name: 'LOWELL DISTRICT', color: '#8b5cf6', x: -194, z: 140 },
+        { name: 'MERIDIAN SKYWAY', color: '#facc15', x: 38, z: 345 },
+      ];
+      ctx.save();
+      ctx.font = '800 10px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      for (const d of canonDistricts) {
+        const dp = worldToMap(d.x, d.z);
+        ctx.fillStyle = 'rgba(2, 6, 23, 0.72)';
+        const w = ctx.measureText(d.name).width + 10;
+        ctx.fillRect(dp.mx - w * 0.5, dp.my - 25, w, 14);
+        ctx.strokeStyle = d.color;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(dp.mx - w * 0.5, dp.my - 25, w, 14);
+        ctx.fillStyle = d.color;
+        ctx.fillText(d.name, dp.mx, dp.my - 14.5);
+      }
+      ctx.restore();
+    }
+
+    // 10d. THE NEST Subway Entrance (-93.6, 56)
     {
       const hp = worldToMap(-93.6, 56);
       ctx.save();
@@ -668,10 +726,99 @@ export function WorldMapModal({
       ctx.fillStyle = '#10b981';
       ctx.fill();
 
-      ctx.font = '700 9.5px Inter, system-ui, sans-serif';
+      ctx.font = '800 9.5px Inter, system-ui, sans-serif';
       ctx.textAlign = 'left';
       ctx.fillStyle = '#6ee7b7';
-      ctx.fillText("Hale's Hideout", 11, 3);
+      ctx.fillText('THE NEST', 11, 3);
+      ctx.restore();
+    }
+
+    // 10d2. Mission 7 & 8 Permanent Locations: Service Annex, Campus Annex Roof, Vault ghost footprint, Arena Service Tunnel
+    const mapSave = loadStorySave();
+    const annexCfg = BALANCE.locations.campusAnnex;
+    const showVaultFootprint = Boolean(
+      mapSave?.vaultEntered || telemetry.worldPlanDebug?.undergroundOverlayVisible,
+    );
+    if (showVaultFootprint) {
+      const vaultVol = getUndergroundVolume('ug-the-vault');
+      if (vaultVol) {
+        const vMin = worldToMap(vaultVol.minX, vaultVol.minZ);
+        const vMax = worldToMap(vaultVol.maxX, vaultVol.maxZ);
+        ctx.save();
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.08)';
+        ctx.fillRect(vMin.mx, vMin.my, vMax.mx - vMin.mx, vMax.my - vMin.my);
+        ctx.strokeStyle = 'rgba(248, 113, 113, 0.65)';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([6, 4]);
+        ctx.strokeRect(vMin.mx, vMin.my, vMax.mx - vMin.mx, vMax.my - vMin.my);
+        ctx.setLineDash([]);
+        ctx.font = '700 8.5px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = 'rgba(254, 202, 202, 0.85)';
+        ctx.fillText('THE VAULT (UNDERGROUND · 400×400m)', (vMin.mx + vMax.mx) * 0.5, vMin.my + 12);
+        ctx.restore();
+      }
+    }
+
+    // Arena Quarter Service Tunnel dashed underground link
+    const tNorth = worldToMap(-62, -286);
+    const tSouth = worldToMap(-62, -166);
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(tNorth.mx, tNorth.my);
+    ctx.lineTo(tSouth.mx, tSouth.my);
+    ctx.strokeStyle = mapSave?.arenaTunnelExplored ? '#38bdf8' : 'rgba(192, 132, 252, 0.78)';
+    ctx.lineWidth = 2.0;
+    ctx.setLineDash([5, 4]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.font = '700 8px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = mapSave?.arenaTunnelExplored ? '#7dd3fc' : '#d8b4fe';
+    ctx.fillText(
+      mapSave?.arenaTunnelExplored ? 'SERVICE TUNNEL' : 'TUNNEL · UNEXPLORED',
+      (tNorth.mx + tSouth.mx) * 0.5 + 5,
+      (tNorth.my + tSouth.my) * 0.5,
+    );
+    ctx.restore();
+
+    // Campus Annex Roof footprint & label
+    const roofMin = worldToMap(annexCfg.centerX - annexCfg.width * 0.5, annexCfg.centerZ - annexCfg.depth * 0.5);
+    const roofMax = worldToMap(annexCfg.centerX + annexCfg.width * 0.5, annexCfg.centerZ + annexCfg.depth * 0.5);
+    ctx.save();
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+    ctx.fillRect(roofMin.mx, roofMin.my, roofMax.mx - roofMin.mx, roofMax.my - roofMin.my);
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.4;
+    ctx.strokeRect(roofMin.mx, roofMin.my, roofMax.mx - roofMin.mx, roofMax.my - roofMin.my);
+    ctx.font = '800 8px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#bae6fd';
+    ctx.fillText('ANNEX ROOF', (roofMin.mx + roofMax.mx) * 0.5, (roofMin.my + roofMax.my) * 0.5 + 3);
+    ctx.restore();
+
+    // Service Annex / THE VAULT marker at KILLA Campus loading dock (-26, -165)
+    {
+      const vp = worldToMap(annexCfg.dockX, annexCfg.dockZ);
+      ctx.save();
+      ctx.translate(vp.mx, vp.my);
+      ctx.beginPath();
+      ctx.arc(0, 0, act2.vaultUnlocked ? 10 : 7, 0, Math.PI * 2);
+      ctx.fillStyle = act2.vaultUnlocked ? 'rgba(239, 68, 68, 0.28)' : 'rgba(245, 158, 11, 0.24)';
+      ctx.fill();
+      ctx.strokeStyle = act2.vaultUnlocked ? '#f87171' : '#f59e0b';
+      ctx.lineWidth = 2.0;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(0, 0, 3.8, 0, Math.PI * 2);
+      ctx.fillStyle = act2.vaultUnlocked ? '#fca5a5' : '#fde68a';
+      ctx.fill();
+
+      ctx.font = '800 8.5px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillStyle = act2.vaultUnlocked ? '#fecaca' : '#fde68a';
+      ctx.fillText(act2.vaultUnlocked ? 'SERVICE ANNEX · THE VAULT' : 'SERVICE ANNEX', 12, 3);
       ctx.restore();
     }
 
@@ -775,7 +922,7 @@ export function WorldMapModal({
     ctx.lineWidth = 1.6;
     ctx.stroke();
     ctx.restore();
-  }, [telemetry, world, act2, selectedLocId, selectedNodeId, railPolyline, viewBounds]);
+  }, [telemetry, world, act2, selectedLocId, selectedNodeId, railPolyline, roadEdges, expansionGates, viewBounds]);
 
   const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
@@ -1006,7 +1153,7 @@ export function WorldMapModal({
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="inline-block h-2.5 w-2.5 rounded-full border border-emerald-400 bg-emerald-500/40" />
-                Hale&apos;s Hideout
+                THE NEST
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="inline-block h-2.5 w-2.5 rounded-full border border-yellow-400" />
@@ -1060,7 +1207,7 @@ export function WorldMapModal({
                 <div className="mt-1 flex items-center justify-between border-t border-white/10 pt-1 text-[10px]">
                   <span className="inline-flex items-center gap-1 font-mono-tabular font-semibold text-orange-300">
                     <Flame className="h-3 w-3 text-orange-400" />
-                    {act2.embers} Embers
+                    {act2.embers} Kindling
                   </span>
                   <span className="font-mono-tabular text-cyan-300">
                     Files {act2.filesCollectedCount}/{act2.totalKillaFiles}
@@ -1076,8 +1223,91 @@ export function WorldMapModal({
                   <Home className="h-3.5 w-3.5 text-emerald-400" />
                   <span>Safehouses ({telemetry.homes.ownedCount}/{telemetry.homes.totalHouses})</span>
                 </span>
-                <span className="text-[10px] text-slate-400">Approach door · Press E</span>
+                <span className="text-[10px] text-slate-400">
+                  {isMissionActive ? 'Locked mid-mission' : 'Approach door · Press E'}
+                </span>
               </div>
+              {onFastTravelNest && (
+                <div className="border-b border-white/10 bg-emerald-950/25 px-3 py-2 text-xs">
+                  <div className="flex items-center justify-between">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-emerald-200">THE NEST</span>
+                        {act2.nest && (
+                          <span className="rounded bg-slate-900/90 px-1.5 py-0.5 font-mono-tabular text-[9px] text-amber-200 uppercase">
+                            {act2.nest.clockText} · {act2.nest.phase}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[10px] text-slate-400">
+                        {telemetry.mission.mode === 'hales_hideout' && act2.nest
+                          ? `Inside · ${act2.nest.activeSpace}`
+                          : 'Primary base · Abandoned subway station'}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isMissionActive}
+                      onClick={() => {
+                        onFastTravelNest();
+                        onClose();
+                      }}
+                      className={`shrink-0 rounded px-2.5 py-1 text-[10px] font-bold transition-colors ${
+                        isMissionActive
+                          ? 'cursor-not-allowed bg-slate-800 text-slate-500'
+                          : 'bg-emerald-600 text-white hover:bg-emerald-500'
+                      }`}
+                    >
+                      Fast Travel
+                    </button>
+                  </div>
+
+                  {/* Small THE NEST interior schematic map */}
+                  {act2.nest && (
+                    <div className="mt-2 rounded border border-emerald-400/20 bg-[#050b12] p-1.5">
+                      <svg viewBox="-41 -20 82 44" className="h-24 w-full" aria-label="THE NEST Interior Map">
+                        {/* Crew Quarters */}
+                        <rect x="-39" y="-12" width="21" height="33.5" fill="#172030" stroke="#475569" strokeWidth="0.4" />
+                        <text x="-24" y="-8.5" fill="#94a3b8" fontSize="2.2" textAnchor="middle">CREW</text>
+                        {(['drake', 'emily', 'kai', 'brian', 'mark'] as const).map((hId, idx) => {
+                          const st = act2.nest!.crewStatuses[hId];
+                          const fill = st === 'spared' ? '#fbbf24' : st === 'absorbed' ? '#991b1b' : '#334155';
+                          return (
+                            <rect
+                              key={hId}
+                              x="-38"
+                              y={-10 + idx * 6}
+                              width="8.5"
+                              height="5"
+                              fill={fill}
+                              opacity="0.7"
+                              stroke="#e2e8f0"
+                              strokeWidth="0.25"
+                            />
+                          );
+                        })}
+                        {/* Platform & Lab */}
+                        <rect x="-18" y="-11" width="36" height="24.5" fill="#1f2937" stroke="#f59e0b" strokeWidth="0.45" />
+                        <text x="0" y="1" fill="#fde68a" fontSize="2.8" fontWeight="bold" textAnchor="middle">PLATFORM</text>
+                        <text x="-10" y="-3" fill="#38bdf8" fontSize="2.2" textAnchor="middle">LAB</text>
+                        {/* Ticket Hall */}
+                        <rect x="-24" y="13.5" width="34" height="8" fill="#1e2a24" stroke="#34d399" strokeWidth="0.4" />
+                        <text x="-7" y="18.3" fill="#6ee7b7" fontSize="2.3" textAnchor="middle">TICKET HALL · SHELTER</text>
+                        {/* Training Ground */}
+                        <rect x="18" y="-9" width="20" height="18" fill="#231c24" stroke="#fb923c" strokeWidth="0.4" />
+                        <text x="28" y="0.5" fill="#fdba74" fontSize="2.3" textAnchor="middle">TRAINING</text>
+                        {/* Memory Wall */}
+                        <rect x="18" y="-18.5" width="10.5" height="9.5" fill="#1a1f2c" stroke="#94a3b8" strokeWidth="0.4" />
+                        <text x="23.2" y="-13" fill="#cbd5e1" fontSize="1.9" textAnchor="middle">MEM {act2.nest.memoryWallCount}/{act2.nest.memoryWallCapacity}</text>
+                        {/* Player dot when inside */}
+                        {telemetry.mission.mode === 'hales_hideout' && (
+                          <circle cx={act2.nest.playerX} cy={act2.nest.playerZ} r="1.4" fill="#f97316" stroke="#ffffff" strokeWidth="0.45" />
+                        )}
+                      </svg>
+                    </div>
+                  )}
+                </div>
+              )}
               <div className="touch-pan-y max-h-40 divide-y divide-white/5 overflow-y-auto">
                 {telemetry.homes.houses.map((house) => (
                   <div
@@ -1110,8 +1340,13 @@ export function WorldMapModal({
                         )}
                         <button
                           type="button"
+                          disabled={isMissionActive}
                           onClick={() => onFastTravelHouse(house.id)}
-                          className="rounded bg-emerald-600 px-2 py-1 text-[10px] font-semibold text-white hover:bg-emerald-500"
+                          className={`rounded px-2 py-1 text-[10px] font-semibold ${
+                            isMissionActive
+                              ? 'cursor-not-allowed bg-slate-800 text-slate-500'
+                              : 'bg-emerald-600 text-white hover:bg-emerald-500'
+                          }`}
                         >
                           Go Home
                         </button>
@@ -1169,11 +1404,20 @@ export function WorldMapModal({
                 {selectedLocation.discovered && (
                   <button
                     type="button"
+                    disabled={isMissionActive}
                     onClick={() => onFastTravel(selectedLocation.id)}
-                    className="mt-3 flex w-full items-center justify-center gap-2 rounded-md bg-sky-600 px-3 py-2 text-xs font-semibold text-white hover:bg-sky-500 transition-colors"
+                    className={`mt-3 flex w-full items-center justify-center gap-2 rounded-md px-3 py-2 text-xs font-semibold transition-colors ${
+                      isMissionActive
+                        ? 'cursor-not-allowed bg-slate-800 text-slate-500'
+                        : 'bg-sky-600 text-white hover:bg-sky-500'
+                    }`}
                   >
                     <Navigation className="h-3.5 w-3.5" />
-                    <span>Fast Travel (Optional)</span>
+                    <span>
+                      {isMissionActive
+                        ? 'Fast Travel disabled mid-mission'
+                        : 'Fast Travel (Optional)'}
+                    </span>
                   </button>
                 )}
               </div>

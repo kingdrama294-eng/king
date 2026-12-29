@@ -10,11 +10,13 @@ import {
 import {
   AbilityId,
   Act2MissionId,
+  BossOrderEntry,
   CameraComfortSettings,
   CameraDebugTelemetry,
   CharacterExpression,
   CharacterQualityLevel,
   DestructionLevel,
+  DialogueTone,
   EmoteId,
   GraphicsQualityPreference,
   HeroId,
@@ -22,7 +24,9 @@ import {
   NightModeOverride,
   PlayerCustomization,
   ShadowsOverride,
+  ToneCounts,
   UpgradeId,
+  VaultFragmentId,
   WeatherOverride,
 } from '../game/types';
 import { BossChoiceOverlay } from './BossChoiceOverlay';
@@ -104,6 +108,8 @@ export interface LiveGameHudProps {
   store: TelemetryStore;
   controlsExpanded: boolean;
   showPerfCounter: boolean;
+  hudHidden?: boolean;
+  onToggleHudHidden?: () => void;
   isFullscreen: boolean;
   fullscreenSupported: boolean;
   onToggleControls: () => void;
@@ -132,6 +138,14 @@ export interface LiveGameHudProps {
   onSetWeatherOverride: (mode: WeatherOverride) => void;
   onUseMedkit: () => void;
   onTriggerHeroPower: (slot: number) => void;
+  onTriggerHeroCallIn?: (slot: number) => void;
+  onAssignLoadoutSlot?: (slotIndex: number, powerId: import('../game/types').HeroPowerId | null) => void;
+  onSelectDialogueTone?: (tone: DialogueTone) => void;
+  onSelectConfessionChoice?: (choice: import('../game/types').HaleConfessionChoice) => void;
+  onDismissConfessionComingSoon?: () => void;
+  onDismissVaultComingSoon?: () => void;
+  onExitVault?: () => void;
+  onDismissMission7RooftopEnding?: () => void;
 }
 
 export const LiveGameHud = memo(function LiveGameHud({
@@ -168,18 +182,34 @@ export const LiveDialogueOverlay = memo(function LiveDialogueOverlay({
     (t) => t.mission.activeDialogue,
     (a, b) => a?.id === b?.id && a?.text === b?.text,
   );
-  if (!dialogue) return null;
-  return <MemoDialogueOverlay dialogue={dialogue} onAdvance={onAdvance} />;
+  const hasChoice = useTelemetrySelector(
+    store,
+    (t) => Boolean(t.mission.activeDialogueChoice),
+  );
+  const commsIconOverride = useTelemetrySelector(
+    store,
+    (t) => t.mission.commsIconOverride ?? null,
+  );
+  if (!dialogue || hasChoice) return null;
+  return (
+    <MemoDialogueOverlay
+      dialogue={dialogue}
+      commsIconOverride={commsIconOverride}
+      onAdvance={onAdvance}
+    />
+  );
 });
 
 export const LiveBossChoiceOverlay = memo(function LiveBossChoiceOverlay({
   store,
+  onCutString,
 }: {
   store: TelemetryStore;
+  onCutString?: (index: number) => void;
 }) {
   const choice = useTelemetrySelector(store, (t) => t.mission.bossChoice);
   if (!choice) return null;
-  return <MemoBossChoiceOverlay choice={choice} />;
+  return <MemoBossChoiceOverlay choice={choice} onCutString={onCutString} />;
 });
 
 export const LiveMissionCompleteOverlay = memo(
@@ -193,6 +223,7 @@ export const LiveMissionCompleteOverlay = memo(
     onCompleteMission3ToCity,
     onCompleteMission4ToCity,
     onCompleteMission5ToCity,
+    onCompleteMission6ToCity,
     onReturnToTitle,
   }: {
     store: TelemetryStore;
@@ -206,6 +237,7 @@ export const LiveMissionCompleteOverlay = memo(
     onCompleteMission3ToCity: () => void;
     onCompleteMission4ToCity: () => void;
     onCompleteMission5ToCity: () => void;
+    onCompleteMission6ToCity: () => void;
     onReturnToTitle: () => void;
   }) {
     const mission = useTelemetrySelector(store, (t) => t.mission);
@@ -220,6 +252,7 @@ export const LiveMissionCompleteOverlay = memo(
         onCompleteMission3ToCity={onCompleteMission3ToCity}
         onCompleteMission4ToCity={onCompleteMission4ToCity}
         onCompleteMission5ToCity={onCompleteMission5ToCity}
+        onCompleteMission6ToCity={onCompleteMission6ToCity}
         onReturnToTitle={onReturnToTitle}
       />
     );
@@ -297,6 +330,7 @@ export const LivePauseMenuModal = memo(function LivePauseMenuModal({
   onUpdateCameraComfort,
   onToggleReducedMotion,
   onToggleMute,
+  onToggleTutorialPrompts,
   onQuitToTitle,
 }: {
   store: TelemetryStore;
@@ -308,6 +342,7 @@ export const LivePauseMenuModal = memo(function LivePauseMenuModal({
   onUpdateCameraComfort: (patch: Partial<CameraComfortSettings>) => void;
   onToggleReducedMotion: (enabled: boolean) => void;
   onToggleMute: () => void;
+  onToggleTutorialPrompts?: (show: boolean) => void;
   onQuitToTitle: () => void;
 }) {
   const mouseSensitivity = useTelemetrySelector(
@@ -320,6 +355,15 @@ export const LivePauseMenuModal = memo(function LivePauseMenuModal({
     store,
     (t) => t.cameraComfort,
   );
+  const showTutorialPrompts = useTelemetrySelector(
+    store,
+    (t) => t.act2.showTutorialPrompts ?? true,
+  );
+  const nestClockLabel = useTelemetrySelector(store, (t) =>
+    t.mission.mode === 'hales_hideout' && t.act2.nest
+      ? `THE NEST · ${t.act2.nest.clockText} (${t.act2.nest.phase})`
+      : null,
+  );
   const fallbackComfort = useMemo(() => loadSavedCameraComfort(), []);
   if (!open) return null;
   return (
@@ -329,6 +373,9 @@ export const LivePauseMenuModal = memo(function LivePauseMenuModal({
       audioVolumes={audioVolumes}
       soundMuted={soundMuted}
       cameraComfort={cameraComfort ?? fallbackComfort}
+      showTutorialPrompts={showTutorialPrompts}
+      onToggleTutorialPrompts={onToggleTutorialPrompts}
+      nestClockLabel={nestClockLabel}
       onResume={onResume}
       onRestartCheckpoint={onRestartCheckpoint}
       onChangeMouseSensitivity={onChangeMouseSensitivity}
@@ -347,12 +394,80 @@ export const LiveDevMenuModal = memo(function LiveDevMenuModal({
   onJumpTo,
   onToggleInvincibility,
   onUnlockAllPowers,
+  onToggleShowHitboxes,
+  onUnlockAllMoves,
   onAddEmbers,
   onCollectAllFiles,
   onToggleAct2Complete,
   onSetHeroChoice,
   onOpenShowroom,
   onUpdateCameraDebug,
+  onFillEmberGauge,
+  onEmptyEmberGauge,
+  onAdjustEmberSegments,
+  onSetBurnout,
+  onTriggerAshed,
+  onToggleRebirthUnbound,
+  onTriggerIgniteInstant,
+  onToggleDevFusions,
+  onSetToneCounts,
+  onResetTutorialPrompts,
+  onSetBossOrder,
+  onToggleVaultFragment,
+  onTriggerMarkSightingNow,
+  onTriggerChoiceMoment,
+  onTriggerForeshadow,
+  onJumpToFakeHale,
+  onFightBossWithPrevious,
+  onUnlockBrianPower,
+  onTriggerSonicBoom,
+  onToggleInfiniteHeat,
+  onInstantOverheat,
+  onTriggerDaybreak,
+  onToggleSungazeForm,
+  onToggleShowHeatValues,
+  onToggleShowCollision,
+  onRunSkywayValidator,
+  onTeleportSkywaySegment,
+  onTeleportSkywayBridgeMiddle,
+  onRunSkywayFallTest,
+  onSetTrafficDensity,
+  onToggleWorldPlanOverlay,
+  onRunWorldValidator,
+  onTriggerConfessionNow,
+  onTriggerConfessionChoice,
+  onSetNestTimeOfDay,
+  onToggleNestDayCycle,
+  onUnlockAllNestSpaces,
+  onReplayBroadcast,
+  onJumpToVaultSublevel,
+  onSpawnTrainingYardDiscard,
+  onToggleVaultDiscardAi,
+  onToggleVaultDiscardDebug,
+  onToggleVaultNoiseMeter,
+  onGiveOrRemoveVaultLogs,
+  onCalmAllVaultDiscards,
+  onKnockOutAllVaultDiscards,
+  onPlayVaultFinalLog,
+  onToggleVaultRosaState,
+  onToggleVaultShowAllPodNotes,
+  onSetKaiChoice,
+  onJumpToVaultRoom,
+  onStartMission7PartC,
+  onStartMission7RooftopEnding,
+  onSetHollowAgitation,
+  onToggleRosaCalmed,
+  onSetHaleConfession,
+  onSetHeroChoiceForTest,
+  onToggleUndergroundOverlay,
+  onToggleUnlockSealedDoors,
+  onToggleRooftopRain,
+  onToggleMission8Storm,
+  onTeleportServiceAnnex,
+  onTeleportCampusAnnexRoof,
+  onTeleportFoundersLanding,
+  onTeleportArenaTunnel,
+  onTeleportAscentShaft,
   onClose,
 }: {
   store: TelemetryStore;
@@ -360,15 +475,89 @@ export const LiveDevMenuModal = memo(function LiveDevMenuModal({
   onJumpTo: (target: DevJumpTargetId) => void;
   onToggleInvincibility: () => void;
   onUnlockAllPowers: () => void;
+  onToggleShowHitboxes?: () => void;
+  onUnlockAllMoves?: () => void;
   onAddEmbers: () => void;
   onCollectAllFiles: () => void;
   onToggleAct2Complete: (id: Act2MissionId) => void;
   onSetHeroChoice: (heroId: HeroId, outcome: 'spared' | 'absorbed' | null) => void;
   onOpenShowroom: () => void;
   onUpdateCameraDebug: (patch: Partial<CameraDebugTelemetry>) => void;
+  onFillEmberGauge?: () => void;
+  onEmptyEmberGauge?: () => void;
+  onAdjustEmberSegments?: (delta: number) => void;
+  onSetBurnout?: (active: boolean) => void;
+  onTriggerAshed?: () => void;
+  onToggleRebirthUnbound?: () => void;
+  onTriggerIgniteInstant?: () => void;
+  onToggleDevFusions?: () => void;
+  onSetToneCounts?: (counts: ToneCounts) => void;
+  onResetTutorialPrompts?: () => void;
+  onSetBossOrder?: (order: BossOrderEntry[]) => void;
+  onToggleVaultFragment?: (fragmentId: VaultFragmentId) => void;
+  onTriggerMarkSightingNow?: () => void;
+  onTriggerChoiceMoment?: (hero: 'drake' | 'emily' | 'kai' | 'brian') => void;
+  onTriggerForeshadow?: (mission: 'm3' | 'm4' | 'm5' | 'm6', level: 1 | 2 | 3 | 4) => void;
+  onJumpToFakeHale?: () => void;
+  onFightBossWithPrevious?: (
+    boss: 'drake' | 'emily' | 'kai' | 'brian',
+    prevHero: HeroId | null,
+    prevOutcome: 'spared' | 'absorbed',
+  ) => void;
+  onUnlockBrianPower?: (outcome: 'spared' | 'absorbed') => void;
+  onTriggerSonicBoom?: () => void;
+  onToggleInfiniteHeat?: () => void;
+  onInstantOverheat?: () => void;
+  onTriggerDaybreak?: () => void;
+  onToggleSungazeForm?: (form: 'sungaze_pinpoint' | 'sungaze_sunbeam' | 'sungaze_daybreak') => void;
+  onToggleShowHeatValues?: () => void;
+  onToggleShowCollision?: () => void;
+  onRunSkywayValidator?: () => void;
+  onTeleportSkywaySegment?: (index: number) => void;
+  onTeleportSkywayBridgeMiddle?: () => void;
+  onRunSkywayFallTest?: () => void;
+  onSetTrafficDensity?: (density: number) => void;
+  onToggleWorldPlanOverlay?: () => void;
+  onRunWorldValidator?: () => void;
+  onTriggerConfessionNow?: () => void;
+  onTriggerConfessionChoice?: (choice: import('../game/types').HaleConfessionChoice) => void;
+  onSetNestTimeOfDay?: (t: number) => void;
+  onToggleNestDayCycle?: () => void;
+  onUnlockAllNestSpaces?: () => void;
+  onReplayBroadcast?: (broadcastId: string) => void;
+  onJumpToVaultSublevel?: (sub: -10 | -12 | -14 | -15 | -16 | -17 | -18 | -19 | -20) => void;
+  onSpawnTrainingYardDiscard?: (kind: import('../game/types').VaultDiscardKind) => void;
+  onToggleVaultDiscardAi?: () => void;
+  onToggleVaultDiscardDebug?: () => void;
+  onToggleVaultNoiseMeter?: () => void;
+  onGiveOrRemoveVaultLogs?: (giveAll: boolean) => void;
+  onCalmAllVaultDiscards?: () => void;
+  onKnockOutAllVaultDiscards?: () => void;
+  onPlayVaultFinalLog?: () => void;
+  onToggleVaultRosaState?: () => void;
+  onToggleVaultShowAllPodNotes?: () => void;
+  onSetKaiChoice?: (outcome: 'spared' | 'absorbed') => void;
+  onJumpToVaultRoom?: (roomId: import('../game/world/TheVaultBuilder').VaultSkeletonRoomId) => void;
+  onStartMission7PartC?: (phase?: 'chamber' | 'phase1' | 'phase2' | 'phase3' | 'touch' | 'ascent') => void;
+  onStartMission7RooftopEnding?: () => void;
+  onSetHollowAgitation?: (value: number) => void;
+  onToggleRosaCalmed?: () => void;
+  onSetHaleConfession?: (choice: import('../game/types').HaleConfessionChoice | null) => void;
+  onSetHeroChoiceForTest?: (heroId: 'drake' | 'emily' | 'kai' | 'brian', outcome: 'spared' | 'absorbed') => void;
+  onToggleUndergroundOverlay?: () => void;
+  onToggleUnlockSealedDoors?: () => void;
+  onToggleRooftopRain?: () => void;
+  onToggleMission8Storm?: () => void;
+  onTeleportServiceAnnex?: () => void;
+  onTeleportCampusAnnexRoof?: () => void;
+  onTeleportFoundersLanding?: () => void;
+  onTeleportArenaTunnel?: () => void;
+  onTeleportAscentShaft?: () => void;
   onClose: () => void;
 }) {
   const invincible = useTelemetrySelector(store, (t) => t.combat.invincible);
+  const showHitboxes = useTelemetrySelector(store, (t) => Boolean(t.combat.showHitboxes));
+  const allMovesUnlocked = useTelemetrySelector(store, (t) => t.combat.allMovesUnlocked ?? true);
   const allPowersUnlocked = useTelemetrySelector(store, (t) =>
     t.abilities.every((a) => !a.isLocked),
   );
@@ -384,6 +573,16 @@ export const LiveDevMenuModal = memo(function LiveDevMenuModal({
   const act2Missions = useTelemetrySelector(store, (t) => t.act2.act2Missions);
   const heroChoices = useTelemetrySelector(store, (t) => t.heroChoices);
   const cameraDebug = useTelemetrySelector(store, (t) => t.cameraDebug);
+  const emberTelemetry = useTelemetrySelector(store, (t) => t.ember);
+  const sungazeTelemetry = useTelemetrySelector(store, (t) => t.sungaze);
+  const toneCounts = useTelemetrySelector(store, (t) => t.act2.toneCounts);
+  const bossOrder = useTelemetrySelector(store, (t) => t.act2.bossOrder);
+  const vaultFragments = useTelemetrySelector(store, (t) => t.act2.vaultFragments);
+  const markSightingsCount = useTelemetrySelector(store, (t) => t.act2.markSightingsCount);
+  const skywayDebug = useTelemetrySelector(store, (t) => t.skywayDebug);
+  const worldPlanDebug = useTelemetrySelector(store, (t) => t.worldPlanDebug);
+  const nestTelemetry = useTelemetrySelector(store, (t) => t.act2.nest);
+  const vaultTelemetry = useTelemetrySelector(store, (t) => t.mission.vault);
 
   return (
     <MemoDevMenuModal
@@ -398,6 +597,10 @@ export const LiveDevMenuModal = memo(function LiveDevMenuModal({
       onJumpTo={onJumpTo}
       onToggleInvincibility={onToggleInvincibility}
       onUnlockAllPowers={onUnlockAllPowers}
+      onToggleShowHitboxes={onToggleShowHitboxes}
+      showHitboxes={showHitboxes}
+      onUnlockAllMoves={onUnlockAllMoves}
+      allMovesUnlocked={allMovesUnlocked}
       onAddEmbers={onAddEmbers}
       onCollectAllFiles={onCollectAllFiles}
       onToggleAct2Complete={onToggleAct2Complete}
@@ -405,6 +608,82 @@ export const LiveDevMenuModal = memo(function LiveDevMenuModal({
       onOpenShowroom={onOpenShowroom}
       cameraDebug={cameraDebug}
       onUpdateCameraDebug={onUpdateCameraDebug}
+      emberTelemetry={emberTelemetry}
+      onFillEmberGauge={onFillEmberGauge}
+      onEmptyEmberGauge={onEmptyEmberGauge}
+      onAdjustEmberSegments={onAdjustEmberSegments}
+      onSetBurnout={onSetBurnout}
+      onTriggerAshed={onTriggerAshed}
+      onToggleRebirthUnbound={onToggleRebirthUnbound}
+      onTriggerIgniteInstant={onTriggerIgniteInstant}
+      onToggleDevFusions={onToggleDevFusions}
+      toneCounts={toneCounts}
+      bossOrder={bossOrder}
+      vaultFragments={vaultFragments}
+      markSightingsCount={markSightingsCount}
+      onSetToneCounts={onSetToneCounts}
+      onResetTutorialPrompts={onResetTutorialPrompts}
+      onSetBossOrder={onSetBossOrder}
+      onToggleVaultFragment={onToggleVaultFragment}
+      onTriggerMarkSightingNow={onTriggerMarkSightingNow}
+      onTriggerChoiceMoment={onTriggerChoiceMoment}
+      onTriggerForeshadow={onTriggerForeshadow}
+      onJumpToFakeHale={onJumpToFakeHale}
+      onFightBossWithPrevious={onFightBossWithPrevious}
+      onUnlockBrianPower={onUnlockBrianPower}
+      onTriggerSonicBoom={onTriggerSonicBoom}
+      sungazeTelemetry={sungazeTelemetry}
+      onToggleInfiniteHeat={onToggleInfiniteHeat}
+      onInstantOverheat={onInstantOverheat}
+      onTriggerDaybreak={onTriggerDaybreak}
+      onToggleSungazeForm={onToggleSungazeForm}
+      onToggleShowHeatValues={onToggleShowHeatValues}
+      skywayDebug={skywayDebug}
+      onToggleShowCollision={onToggleShowCollision}
+      onRunSkywayValidator={onRunSkywayValidator}
+      onTeleportSkywaySegment={onTeleportSkywaySegment}
+      onTeleportSkywayBridgeMiddle={onTeleportSkywayBridgeMiddle}
+      onRunSkywayFallTest={onRunSkywayFallTest}
+      onSetTrafficDensity={onSetTrafficDensity}
+      worldPlanDebug={worldPlanDebug}
+      onToggleWorldPlanOverlay={onToggleWorldPlanOverlay}
+      onRunWorldValidator={onRunWorldValidator}
+      nestTelemetry={nestTelemetry}
+      onTriggerConfessionNow={onTriggerConfessionNow}
+      onTriggerConfessionChoice={onTriggerConfessionChoice}
+      onSetNestTimeOfDay={onSetNestTimeOfDay}
+      onToggleNestDayCycle={onToggleNestDayCycle}
+      onUnlockAllNestSpaces={onUnlockAllNestSpaces}
+      onReplayBroadcast={onReplayBroadcast}
+      vaultTelemetry={vaultTelemetry}
+      onJumpToVaultSublevel={onJumpToVaultSublevel}
+      onSpawnTrainingYardDiscard={onSpawnTrainingYardDiscard}
+      onToggleVaultDiscardAi={onToggleVaultDiscardAi}
+      onToggleVaultDiscardDebug={onToggleVaultDiscardDebug}
+      onToggleVaultNoiseMeter={onToggleVaultNoiseMeter}
+      onGiveOrRemoveVaultLogs={onGiveOrRemoveVaultLogs}
+      onCalmAllVaultDiscards={onCalmAllVaultDiscards}
+      onKnockOutAllVaultDiscards={onKnockOutAllVaultDiscards}
+      onPlayVaultFinalLog={onPlayVaultFinalLog}
+      onToggleVaultRosaState={onToggleVaultRosaState}
+      onToggleVaultShowAllPodNotes={onToggleVaultShowAllPodNotes}
+      onSetKaiChoice={onSetKaiChoice}
+      onJumpToVaultRoom={onJumpToVaultRoom}
+      onStartMission7PartC={onStartMission7PartC}
+      onStartMission7RooftopEnding={onStartMission7RooftopEnding}
+      onSetHollowAgitation={onSetHollowAgitation}
+      onToggleRosaCalmed={onToggleRosaCalmed}
+      onSetHaleConfession={onSetHaleConfession}
+      onSetHeroChoiceForTest={onSetHeroChoiceForTest}
+      onToggleUndergroundOverlay={onToggleUndergroundOverlay}
+      onToggleUnlockSealedDoors={onToggleUnlockSealedDoors}
+      onToggleRooftopRain={onToggleRooftopRain}
+      onToggleMission8Storm={onToggleMission8Storm}
+      onTeleportServiceAnnex={onTeleportServiceAnnex}
+      onTeleportCampusAnnexRoof={onTeleportCampusAnnexRoof}
+      onTeleportFoundersLanding={onTeleportFoundersLanding}
+      onTeleportArenaTunnel={onTeleportArenaTunnel}
+      onTeleportAscentShaft={onTeleportAscentShaft}
       onClose={onClose}
     />
   );
@@ -418,6 +697,8 @@ export const LiveHideoutOverlayModal = memo(function LiveHideoutOverlayModal({
   onLaunchAct2Mission,
   onPurchaseUpgrade,
   onToggleRevealFiles,
+  onAssignLoadoutSlot,
+  onWatchBroadcast,
 }: {
   store: TelemetryStore;
   activeStation: HideoutModalTab | null;
@@ -426,6 +707,8 @@ export const LiveHideoutOverlayModal = memo(function LiveHideoutOverlayModal({
   onLaunchAct2Mission: (id: Act2MissionId) => void;
   onPurchaseUpgrade: (id: UpgradeId) => void;
   onToggleRevealFiles: (revealed: boolean) => void;
+  onAssignLoadoutSlot?: (slotIndex: number, powerId: import('../game/types').HeroPowerId | null) => void;
+  onWatchBroadcast?: (broadcastId: string) => void;
 }) {
   const telemetry = useTelemetry(store);
   return (
@@ -437,6 +720,8 @@ export const LiveHideoutOverlayModal = memo(function LiveHideoutOverlayModal({
       onLaunchAct2Mission={onLaunchAct2Mission}
       onPurchaseUpgrade={onPurchaseUpgrade}
       onToggleRevealFiles={onToggleRevealFiles}
+      onAssignLoadoutSlot={onAssignLoadoutSlot}
+      onWatchBroadcast={onWatchBroadcast}
     />
   );
 });
@@ -524,6 +809,7 @@ export const LiveWorldMapModal = memo(function LiveWorldMapModal({
   onClose,
   onFastTravel,
   onFastTravelHouse,
+  onFastTravelNest,
   onSetActiveHome,
   onAdvanceTime,
   onSetNightModeOverride,
@@ -535,6 +821,7 @@ export const LiveWorldMapModal = memo(function LiveWorldMapModal({
   onClose: () => void;
   onFastTravel: (locationId: string) => void;
   onFastTravelHouse: (houseId: string) => void;
+  onFastTravelNest?: () => void;
   onSetActiveHome: (houseId: string) => void;
   onAdvanceTime: () => void;
   onSetNightModeOverride: (mode: NightModeOverride) => void;
@@ -549,6 +836,7 @@ export const LiveWorldMapModal = memo(function LiveWorldMapModal({
       onClose={onClose}
       onFastTravel={onFastTravel}
       onFastTravelHouse={onFastTravelHouse}
+      onFastTravelNest={onFastTravelNest}
       onSetActiveHome={onSetActiveHome}
       onAdvanceTime={onAdvanceTime}
       onSetNightModeOverride={onSetNightModeOverride}

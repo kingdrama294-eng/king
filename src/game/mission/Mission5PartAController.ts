@@ -20,6 +20,7 @@ import {
   LowellBlockId,
   LowellDistrictBuilder,
 } from '../world/LowellDistrictBuilder';
+import { BALANCE } from '../config/BalanceConfig';
 import { StealthSystem, StealthTickResult } from './StealthSystem';
 import { StoryCheckpointId } from './StorySave';
 
@@ -75,6 +76,7 @@ export interface Mission5PartACallbacks {
   onShakeCamera: (amount: number) => void;
   onFail: (reason: string) => void;
   onCheckpointReached?: (cp: StoryCheckpointId) => void;
+  onPassphraseBonus?: () => void;
   onHandOffToPartB?: (stats: { timesSpotted: number; blocksFreed: number }) => void;
 }
 
@@ -84,13 +86,6 @@ const KAI_WHISPER_LINES: readonly string[] = [
   'I\'ve been inside Voss\'s head, Phonix. Have you ever wondered what she thinks of you? I know.',
   'Put down the hero act. There\'s nobody here to perform for.',
 ];
-
-function lerpHexColor(aHex: string, bHex: string, t: number): string {
-  const cA = new THREE.Color(aHex);
-  const cB = new THREE.Color(bHex);
-  cA.lerp(cB, Math.max(0, Math.min(1, t)));
-  return `#${cA.getHexString()}`;
-}
 
 /**
  * Mission 5, Part A: "HOLLOW CITY"
@@ -120,12 +115,20 @@ export class Mission5PartAController {
   // Compromised Hale state
   private haleCompromised = false;
   private haleStaticTimer = 0; // 10s silence/static after 2nd block freed
-  private haleShiftProgress = 0; // 0 (green) -> 1 (purple)
   private falseMarkerActive = false;
   private falseMarkerPos: THREE.Vector3 | null = null;
   private falseMarkerTargetBlock: LowellBlockId | null = null;
   private triggeredTrustedTrap = false;
   private triggeredIgnoredLine = false;
+  private commsIconOverride: 'amber' | 'violet' | 'dark' | null = 'amber';
+  private passphrasePendingTimer = 0;
+  private passphraseReplyTimer = 0;
+  private passphraseExposed = false;
+  private passphraseBonusTriggered = false;
+  private followedFalseDirection = false;
+  private rumbleCtx: AudioContext | null = null;
+  private rumbleGain: GainNode | null = null;
+  private rumbleTimer = 0;
 
   // Kai ambient whisper queue
   private whisperIdx = 0;
@@ -230,7 +233,7 @@ export class Mission5PartAController {
       this.showBanner(`RESUMED · ${this.freedCount}/4 BLOCKS FREED`);
       if (preFree.length >= 2) {
         this.haleCompromised = true;
-        this.haleShiftProgress = 0.55;
+        this.commsIconOverride = 'violet';
         this.activateFalseMarker();
       }
     } else {
@@ -478,8 +481,7 @@ export class Mission5PartAController {
       this.triggeredIgnoredLine = true;
       this.falseMarkerActive = false;
       this.pushCompromisedHaleLine(
-        'Clever. You stopped listening. That\'s the second thing they\'ll try to take from you.',
-        1.0,
+        "Clever. You stopped listening. That's the second thing they'll try to take from you.",
       );
     }
 
@@ -490,7 +492,7 @@ export class Mission5PartAController {
       // After 2nd block freed: Hale's comms crackle & go silent for 10s!
       this.haleCompromised = true;
       this.haleStaticTimer = 10.0;
-      this.haleShiftProgress = 0.0;
+      this.commsIconOverride = 'violet';
       this.activeDialogue = null;
       this.showBanner('COMMS LOST — HEAVY STATIC');
     } else if (this.freedCount === 3) {
@@ -503,6 +505,72 @@ export class Mission5PartAController {
     }
   }
 
+  public jumpToFakeHale(): void {
+    const ids: LowellBlockId[] = ['market', 'apartments'];
+    for (const id of ids) {
+      if (!this.nodes.get(id)?.freed) this.applyFreeBlockSilent(id);
+    }
+    this.phase = 'active';
+    this.haleCompromised = true;
+    this.haleStaticTimer = 0;
+    this.passphraseExposed = false;
+    this.commsIconOverride = 'violet';
+    this.activateFalseMarker();
+    this.pushCompromisedHaleLine(
+      'Subject 07? Sorry, lost you there. The next node is this way. Go straight through the market.',
+    );
+    this.showBanner('FAKE HALE ACTIVE · PRESS H TO TEST PASSPHRASE');
+  }
+
+  private playRealHaleRumble(durationSec: number): void {
+    try {
+      if (!this.rumbleCtx) {
+        const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (!Ctx) return;
+        this.rumbleCtx = new Ctx();
+        const osc = this.rumbleCtx.createOscillator();
+        const filter = this.rumbleCtx.createBiquadFilter();
+        const gain = this.rumbleCtx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.value = 46;
+        filter.type = 'lowpass';
+        filter.frequency.value = 95;
+        gain.gain.value = 0;
+        osc.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.rumbleCtx.destination);
+        osc.start();
+        this.rumbleGain = gain;
+      }
+      if (this.rumbleGain && this.rumbleCtx) {
+        this.rumbleGain.gain.setTargetAtTime(0.032, this.rumbleCtx.currentTime, 0.12);
+        this.rumbleTimer = durationSec;
+      }
+    } catch {
+      // Ignore audio errors in headless environments
+    }
+  }
+
+  public tryAskPassphrase(): boolean {
+    if (this.phase !== 'active' || this.haleStaticTimer > 0 || this.passphraseExposed) {
+      return false;
+    }
+    if (this.passphrasePendingTimer > 0) return false;
+    this.activeDialogue = {
+      id: `m5a-pass-q-${Date.now()}`,
+      speaker: 'PHONIX',
+      speakerLabel: 'PHONIX',
+      colorHex: '#fbbf24',
+      text: BALANCE.mission5Passphrase.questionLine,
+      mode: 'comms',
+    };
+    this.commsTimer = 3.2;
+    this.passphrasePendingTimer = this.haleCompromised
+      ? BALANCE.mission5Passphrase.fakeSilenceSec
+      : 1.05;
+    return true;
+  }
+
   private activateFalseMarker(): void {
     const remaining = Array.from(this.nodes.values()).filter((n) => !n.freed);
     if (remaining.length === 0) return;
@@ -512,13 +580,14 @@ export class Mission5PartAController {
     this.falseMarkerPos = decoyBlock.def.decoyCrowdPos.clone();
   }
 
-  private pushCompromisedHaleLine(text: string, minShift?: number): void {
-    this.haleShiftProgress = Math.min(1, Math.max(minShift ?? 0, this.haleShiftProgress + 0.34));
+  private pushCompromisedHaleLine(text: string): void {
+    this.commsIconOverride = 'violet';
+    // Keep Hale's name and text green; only the comms icon shifts amber -> violet.
     this.activeDialogue = {
       id: `m5a-hale-comp-${Date.now()}`,
       speaker: 'HALE',
       speakerLabel: 'HALE',
-      colorHex: lerpHexColor('#4ade80', '#a855f7', this.haleShiftProgress),
+      colorHex: '#4ade80',
       text,
       mode: 'comms',
     };
@@ -529,12 +598,14 @@ export class Mission5PartAController {
     this.phase = 'ending_hale_burst';
     this.phaseTimer = 5.0;
     this.falseMarkerActive = false;
+    this.commsIconOverride = 'amber';
+    this.playRealHaleRumble(4.6);
     this.activeDialogue = {
       id: 'm5a-hale-real-burst',
       speaker: 'HALE',
       speakerLabel: 'HALE',
       colorHex: '#4ade80',
-      text: 'Phonix! Phonix, it\'s me, it\'s really me, he had my comms, don\'t trust anything I said...',
+      text: "Phonix! Phonix, it's me, it's really me, he had my comms, don't trust anything I said...",
       mode: 'comms',
     };
   }
@@ -738,14 +809,70 @@ export class Mission5PartAController {
         return;
       }
 
-      // Compromised Hale static countdown (10s silence)
+    if (this.rumbleTimer > 0) {
+      this.rumbleTimer = Math.max(0, this.rumbleTimer - dt);
+      if (this.rumbleTimer === 0 && this.rumbleGain && this.rumbleCtx) {
+        this.rumbleGain.gain.setTargetAtTime(0, this.rumbleCtx.currentTime, 0.25);
+      }
+    }
+    if (this.passphrasePendingTimer > 0) {
+      this.passphrasePendingTimer = Math.max(0, this.passphrasePendingTimer - dt);
+      if (this.passphrasePendingTimer === 0) {
+        if (!this.haleCompromised) {
+          this.playRealHaleRumble(3.2);
+          this.activeDialogue = {
+            id: `m5a-pass-real-${Date.now()}`,
+            speaker: 'HALE',
+            speakerLabel: 'HALE',
+            colorHex: '#4ade80',
+            text: BALANCE.mission5Passphrase.realHaleReply,
+            mode: 'comms',
+          };
+          this.commsTimer = 3.8;
+        } else {
+          this.passphraseExposed = true;
+          this.falseMarkerActive = false;
+          this.commsIconOverride = 'dark';
+          this.activeDialogue = {
+            id: `m5a-pass-fake-${Date.now()}`,
+            speaker: 'KAI',
+            speakerLabel: 'KAI',
+            colorHex: '#a855f7',
+            text: '...A— a bird? No. Fine. Enough of her voice.',
+            mode: 'comms',
+          };
+          this.commsTimer = 4.2;
+          if (!this.followedFalseDirection && !this.passphraseBonusTriggered) {
+            this.passphraseBonusTriggered = true;
+            this.passphraseReplyTimer = 3.2;
+            this.callbacks.onPassphraseBonus?.();
+          }
+          this.showBanner('PASSPHRASE FAILED — KAI EXPOSED · FALSE ROUTES CLEARED', 3.6);
+        }
+      }
+    }
+    if (this.passphraseReplyTimer > 0) {
+      this.passphraseReplyTimer = Math.max(0, this.passphraseReplyTimer - dt);
+      if (this.passphraseReplyTimer === 0) {
+        this.activeDialogue = {
+          id: `m5a-pass-bonus-${Date.now()}`,
+          speaker: 'KAI',
+          speakerLabel: 'KAI',
+          colorHex: '#a855f7',
+          text: BALANCE.mission5Passphrase.bonusKaiLine,
+          mode: 'comms',
+        };
+        this.commsTimer = 4.4;
+      }
+    }
+
+    // Compromised Hale static countdown (10s silence)
       if (this.haleStaticTimer > 0) {
         this.haleStaticTimer = Math.max(0, this.haleStaticTimer - dt);
         if (this.haleStaticTimer === 0) {
           this.activateFalseMarker();
           this.pushCompromisedHaleLine(
-            'Phonix? Sorry, lost you there. The next node is this way. Go straight through the market.',
-            0.22,
+            'Subject 07? Sorry, lost you there. The next node is this way. Go straight through the market.',
           );
         }
       }
@@ -754,10 +881,10 @@ export class Mission5PartAController {
       if (this.falseMarkerActive && this.falseMarkerPos && !this.triggeredTrustedTrap) {
         if (this.player.position.distanceTo(this.falseMarkerPos) < 6.5) {
           this.triggeredTrustedTrap = true;
+          this.followedFalseDirection = true;
           this.falseMarkerActive = false;
           this.pushCompromisedHaleLine(
-            'You trusted her. That\'s the first thing they built into you. Trust.',
-            1.0,
+            "You trusted her. That's the first thing they built into you. Trust.",
           );
         }
       }
@@ -796,7 +923,7 @@ export class Mission5PartAController {
       if (this.falseMarkerActive && this.falseMarkerPos) {
         this.activeMarkerMesh.visible = true;
         this.activeMarkerMesh.position.set(this.falseMarkerPos.x, 0.28, this.falseMarkerPos.z);
-        this.activeMarkerMat.color.setHex(lerpHexColor('#4ade80', '#a855f7', this.haleShiftProgress) === '#4ade80' ? 0x4ade80 : 0xc084fc);
+        this.activeMarkerMat.color.setHex(0xc084fc);
       } else {
         const nextNode = Array.from(this.nodes.values()).find((n) => !n.freed);
         if (nextNode) {
@@ -812,12 +939,13 @@ export class Mission5PartAController {
       this.phaseTimer -= dt;
       if (this.phaseTimer <= 0) {
         this.phase = 'intro_hale';
+        this.playRealHaleRumble(5.0);
         this.activeDialogue = {
           id: 'm5a-intro-hale',
           speaker: 'HALE',
           speakerLabel: 'HALE',
           colorHex: '#4ade80',
-          text: 'This is Kai. He\'s taken the whole district. Phonix, listen to me: none of these people chose this. If you hurt them, you\'re hurting hostages.',
+          text: "This is Kai. He's taken the whole district. Phonix, listen to me: none of these people chose this. If you hurt them, you're hurting hostages.",
           mode: 'cutscene',
         };
       }
@@ -940,6 +1068,12 @@ export class Mission5PartAController {
       isGrabbed: this.lastStealth?.isGrabbed ?? false,
       grabProgress: this.lastStealth?.grabProgress ?? 0,
       commsStaticActive: this.haleStaticTimer > 0,
+      commsIconOverride: this.commsIconOverride,
+      passphrasePromptActive:
+        this.phase === 'active' &&
+        this.haleStaticTimer <= 0 &&
+        !this.passphraseExposed &&
+        this.passphrasePendingTimer <= 0,
       statusBanner: this.statusBannerText,
       freedSpeechBubble: this.lastStealth?.freedSpeechBubble ?? null,
       distractionPrompt: contextual,
@@ -955,6 +1089,11 @@ export class Mission5PartAController {
 
   public dispose(): void {
     this.stealth.dispose();
+    if (this.rumbleCtx) {
+      this.rumbleCtx.close().catch(() => {});
+      this.rumbleCtx = null;
+      this.rumbleGain = null;
+    }
     for (const w of this.lightWaves) {
       this.root.remove(w.mesh);
       w.mat.dispose();

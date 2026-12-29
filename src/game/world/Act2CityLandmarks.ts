@@ -28,7 +28,7 @@ export const ACT2_MISSION_DEFS: readonly Act2MissionDef[] = [
     title: 'Dead Air',
     hero: 'Drake · Acoustic Striker',
     landmarkName: 'Meridian Arena',
-    district: 'North Downtown',
+    district: 'ARENA QUARTER',
     x: -62,
     y: 0.28,
     z: -286,
@@ -40,41 +40,40 @@ export const ACT2_MISSION_DEFS: readonly Act2MissionDef[] = [
     title: 'Hollow City',
     hero: 'Kai · Telepath',
     landmarkName: 'Lowell District Entrance',
-    district: 'Lowell District',
+    district: 'LOWELL DISTRICT',
     x: -194,
     y: 0.28,
     z: 129,
     colorHex: 0x8b5cf6,
     accentCss: '#8b5cf6',
-    requiresDeadAir: true,
   },
   {
     id: 'zero_second',
     title: 'Zero Second',
     hero: 'Brian · Chronokinetic',
     landmarkName: 'Meridian Skyway On-Ramp',
-    district: 'South Skyway',
+    district: 'MERIDIAN SKYWAY',
     x: 38,
     y: 0.28,
     z: 288,
     colorHex: 0xfacc15,
     accentCss: '#facc15',
-    requiresDeadAir: true,
   },
   {
     id: 'blinkstorm',
     title: 'Blinkstorm',
     hero: 'Emily · Teleporter',
     landmarkName: 'Eastgate Maglev Station',
-    district: 'Downtown Transit Hub',
+    district: 'HARBOR RAIL YARDS',
     x: 96,
     y: 0.28,
     z: -50,
     colorHex: 0x14b8a6,
     accentCss: '#14b8a6',
-    requiresDeadAir: true,
   },
 ];
+
+export const THE_VAULT_POS = new THREE.Vector3(-26, 0.28, -165);
 
 interface Act2BeaconVisual {
   def: Act2MissionDef;
@@ -133,7 +132,19 @@ export class Act2CityLandmarks {
   private arenaDefaultTex?: THREE.CanvasTexture;
   private arenaDefeatedTex?: THREE.CanvasTexture;
   private klaxonDefeated = false;
+  private skywaySignMat?: THREE.MeshBasicMaterial;
+  private skywayDefaultTex?: THREE.CanvasTexture;
+  private skywayClosedTex?: THREE.CanvasTexture;
+  private skywayReopenedTex?: THREE.CanvasTexture;
+  private tempoState: 'open' | 'closed' | 'reopened' = 'open';
   private reenterCooldown = 0;
+  private vaultBeacon?: {
+    group: THREE.Group;
+    outerRing: THREE.Mesh;
+    innerRing: THREE.Mesh;
+    core: THREE.Mesh;
+    beam: THREE.Mesh;
+  };
 
   constructor(
     scene: THREE.Scene,
@@ -456,9 +467,11 @@ export class Act2CityLandmarks {
     const signTex = this.trackTex(
       makeSignTexture('MERIDIAN SKYWAY', 'EXPRESS ELEVATED ON-RAMP · SOUTH', '#facc15', '#171408'),
     );
+    this.skywayDefaultTex = signTex;
+    this.skywaySignMat = this.trackMat(new THREE.MeshBasicMaterial({ map: signTex }));
     const sign = new THREE.Mesh(
       this.trackGeo(new THREE.PlaneGeometry(9.6, 2.2)),
-      this.trackMat(new THREE.MeshBasicMaterial({ map: signTex })),
+      this.skywaySignMat,
     );
     sign.position.set(0, 6.3, -13.0);
     sign.rotation.y = Math.PI;
@@ -539,6 +552,56 @@ export class Act2CityLandmarks {
         coreMat,
       });
     }
+
+    // Build glowing THE VAULT marker at base of KILLA Tower (shown when all 4 fragments collected)
+    const vGroup = new THREE.Group();
+    vGroup.position.copy(THE_VAULT_POS);
+    vGroup.visible = false;
+    const vRingMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xef4444,
+        transparent: true,
+        opacity: 0.92,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const vBeamMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xef4444,
+        transparent: true,
+        opacity: 0.22,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const vCoreMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xfecaca,
+        emissive: 0xef4444,
+        emissiveIntensity: 2.2,
+        roughness: 0.15,
+        metalness: 0.35,
+      }),
+    );
+    const vOuter = new THREE.Mesh(padGeo, vRingMat);
+    vOuter.position.y = 0.08;
+    const vInner = new THREE.Mesh(innerRingGeo, vRingMat);
+    vInner.position.y = 0.95;
+    const vCore = new THREE.Mesh(coreGeo, vCoreMat);
+    vCore.position.y = 1.95;
+    const vBeam = new THREE.Mesh(beamGeo, vBeamMat);
+    vBeam.position.y = 14.0;
+    vBeam.scale.set(1.25, 1.35, 1.25);
+    vGroup.add(vOuter, vInner, vCore, vBeam);
+    this.root.add(vGroup);
+    this.vaultBeacon = {
+      group: vGroup,
+      outerRing: vOuter,
+      innerRing: vInner,
+      core: vCore,
+      beam: vBeam,
+    };
   }
 
   public resetEntryCooldown(seconds = 2.0): void {
@@ -565,15 +628,52 @@ export class Act2CityLandmarks {
     }
   }
 
+  public setTempoDefeated(defeated: boolean, reopened = false): void {
+    const target: 'open' | 'closed' | 'reopened' = !defeated
+      ? 'open'
+      : reopened
+        ? 'reopened'
+        : 'closed';
+    if (this.tempoState === target || !this.skywaySignMat) return;
+    this.tempoState = target;
+    if (target === 'closed' && !this.skywayClosedTex) {
+      this.skywayClosedTex = this.trackTex(
+        makeSignTexture(
+          'TEMPO DEFEATED',
+          'SKYWAY BRIDGE CLOSED FOR REPAIRS.',
+          '#facc15',
+          '#1a1405',
+        ),
+      );
+    } else if (target === 'reopened' && !this.skywayReopenedTex) {
+      this.skywayReopenedTex = this.trackTex(
+        makeSignTexture(
+          'MERIDIAN SKYWAY',
+          'SKYWAY BRIDGE REOPENS.',
+          '#22c55e',
+          '#061b12',
+        ),
+      );
+    }
+    const nextTex =
+      target === 'closed'
+        ? this.skywayClosedTex
+        : target === 'reopened'
+          ? this.skywayReopenedTex
+          : this.skywayDefaultTex;
+    if (nextTex) {
+      this.skywaySignMat.map = nextTex;
+      this.skywaySignMat.needsUpdate = true;
+    }
+  }
+
   public getMissionSummaries(
-    hideoutVisited: boolean,
+    act2Unlocked: boolean,
     completedIds: readonly Act2MissionId[],
   ): Act2MissionSummary[] {
-    const deadAirDone = completedIds.includes('dead_air');
     return ACT2_MISSION_DEFS.map((def) => {
       const completed = completedIds.includes(def.id);
-      const unlocked =
-        hideoutVisited && (!def.requiresDeadAir || deadAirDone || completed);
+      const unlocked = act2Unlocked || completed;
       return {
         id: def.id,
         title: def.title,
@@ -593,33 +693,36 @@ export class Act2CityLandmarks {
     playerPos: THREE.Vector3,
     elapsed: number,
     enabled: boolean,
-    hideoutVisited: boolean,
+    act2Unlocked: boolean,
     completedIds: readonly Act2MissionId[],
+    vaultUnlocked = false,
   ): {
     triggeredMission: Act2MissionDef | null;
+    triggeredVault: boolean;
     nearbyLabel: string | null;
   } {
     if (!enabled) {
       for (let i = 0; i < this.beacons.length; i++) {
         this.beacons[i].group.visible = false;
       }
-      return { triggeredMission: null, nearbyLabel: null };
+      if (this.vaultBeacon) this.vaultBeacon.group.visible = false;
+      return { triggeredMission: null, triggeredVault: false, nearbyLabel: null };
     }
 
     if (this.reenterCooldown > 0) {
       this.reenterCooldown = Math.max(0, this.reenterCooldown - dt);
     }
 
-    const deadAirDone = completedIds.includes('dead_air');
     let triggeredMission: Act2MissionDef | null = null;
+    let triggeredVault = false;
     let nearbyLabel: string | null = null;
     let closestDist = NEARBY_LABEL_RADIUS_XZ;
 
     for (let i = 0; i < this.beacons.length; i++) {
       const b = this.beacons[i];
       const completed = completedIds.includes(b.def.id);
-      const available = hideoutVisited && (!b.def.requiresDeadAir || deadAirDone);
-      const showBeacon = hideoutVisited && (available || completed);
+      const available = act2Unlocked;
+      const showBeacon = act2Unlocked && (available || completed);
       b.group.visible = showBeacon;
       if (!showBeacon) continue;
 
@@ -666,7 +769,28 @@ export class Act2CityLandmarks {
       }
     }
 
-    return { triggeredMission, nearbyLabel };
+    if (this.vaultBeacon) {
+      this.vaultBeacon.group.visible = vaultUnlocked;
+      if (vaultUnlocked) {
+        this.vaultBeacon.outerRing.rotation.y = elapsed * 0.9;
+        this.vaultBeacon.innerRing.rotation.z = -elapsed * 1.5;
+        this.vaultBeacon.core.rotation.y = elapsed * 2.1;
+        this.vaultBeacon.core.position.y = 1.95 + Math.sin(elapsed * 3.1) * 0.2;
+
+        const vDist = Math.hypot(playerPos.x - THE_VAULT_POS.x, playerPos.z - THE_VAULT_POS.z);
+        const vDy = Math.abs(playerPos.y - THE_VAULT_POS.y);
+        if (vDist <= closestDist && vDy <= TRIGGER_MAX_DY + 5) {
+          closestDist = vDist;
+          nearbyLabel = 'THE VAULT · Sublevel -30 (COMING SOON)';
+        }
+        if (this.reenterCooldown <= 0 && !triggeredMission && vDist <= TRIGGER_RADIUS_XZ && vDy <= TRIGGER_MAX_DY) {
+          triggeredVault = true;
+          this.reenterCooldown = 2.6;
+        }
+      }
+    }
+
+    return { triggeredMission, triggeredVault, nearbyLabel };
   }
 
   public submitNightGlowAnchors(pool: NightGlowPool): void {
@@ -702,6 +826,9 @@ export class Act2CityLandmarks {
       const b = this.beacons[i];
       if (!b.group.visible) continue;
       pool.submitAnchor(b.def.x, b.def.y + 1.5, b.def.z, b.def.y, b.def.colorHex, 3.6, 12.0);
+    }
+    if (this.vaultBeacon?.group.visible) {
+      pool.submitAnchor(THE_VAULT_POS.x, THE_VAULT_POS.y + 2.0, THE_VAULT_POS.z, THE_VAULT_POS.y, 0xef4444, 4.8, 16.0);
     }
   }
 

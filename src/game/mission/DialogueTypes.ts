@@ -91,6 +91,22 @@ export const SPEAKER_CONFIG: Record<DialogueSpeaker, SpeakerVisualConfig> = {
     bgTint: 'rgba(255, 123, 0, 0.16)',
     borderTint: 'rgba(255, 123, 0, 0.64)',
   },
+  ROSA: {
+    id: 'ROSA',
+    displayName: 'ROSA',
+    roleTitle: 'Subject D-03',
+    colorHex: '#fde68a',
+    bgTint: 'rgba(253, 230, 138, 0.14)',
+    borderTint: 'rgba(253, 230, 138, 0.56)',
+  },
+  HOLLOW: {
+    id: 'HOLLOW',
+    displayName: 'HOLLOW',
+    roleTitle: 'Discard Zero · D-00',
+    colorHex: '#fb923c',
+    bgTint: 'rgba(251, 146, 60, 0.16)',
+    borderTint: 'rgba(251, 146, 60, 0.62)',
+  },
 };
 
 export interface CutsceneCameraShot {

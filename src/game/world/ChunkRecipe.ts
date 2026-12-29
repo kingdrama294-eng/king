@@ -3,8 +3,13 @@ import { OWNABLE_HOUSE_DEFS } from './HomeSystem';
 import { PHONIX_ROAD_GRAPH, SampledRoadEdge } from './RoadGraph';
 import { getTerrainHeight, WATER_SURFACE_Y } from './TerrainHeight';
 import { getRegionAtPosition, WORLD_COUNTRY_BOUNDS } from './WorldRegions';
+import { isPointInSkywayCorridor } from './SkywayRoute';
+import {
+  isInsideReservedDistrict,
+  sampleBlendedDistrictStyle,
+} from './WorldPlan';
 
-export const CHUNK_SIZE = 160;
+export const CHUNK_SIZE = 256;
 export type ChunkDetailLevel = 'near' | 'mid' | 'far';
 
 export type ChunkBuildingKind =
@@ -249,6 +254,12 @@ function isBlockedPlacement(
   // PHONIX Airport runway safety
   if (x > -34 && x < 192 && z > 400 && z < 935) return true;
 
+  // Meridian Skyway + Skyway Bridge clearance corridor (single source of truth)
+  if (isPointInSkywayCorridor(x, z, Math.max(0, clearanceRadius))) return true;
+
+  // Keep reserved future-expansion districts sparse and unobstructed for later authoring
+  if (!allowDowntownFixed && isInsideReservedDistrict(x, z)) return true;
+
   // Ownable interiorized houses exclusion
   for (let i = 0; i < OWNABLE_HOUSE_DEFS.length; i++) {
     const h = OWNABLE_HOUSE_DEFS[i];
@@ -376,9 +387,12 @@ export function generateChunkRecipe(cx: number, cz: number): ChunkRecipe {
       if (isBlockedPlacement(cx, cz, bx, bz, 18)) continue;
       const by = getTerrainHeight(bx, bz);
       if (Math.abs(by) > 3.5) continue;
+      const style = sampleBlendedDistrictStyle(bx, bz);
       const bw = 18 + rng() * 10;
       const bd = 18 + rng() * 10;
-      const bh = 26 + rng() * 34;
+      const minH = Math.max(12, style.minHeight * 0.65);
+      const maxH = Math.max(minH + 14, Math.min(82, style.maxHeight * 0.65));
+      const bh = minH + rng() * (maxH - minH);
       buildings.push({
         id: `${key}-dt-${slot}`,
         kind: slot === 0 && rng() < 0.45 ? 'billboard' : 'skyscraper',
@@ -389,9 +403,9 @@ export function generateChunkRecipe(cx: number, cz: number): ChunkRecipe {
         h: bh,
         d: bd,
         rotY: Math.floor(rng() * 4) * (Math.PI / 2),
-        wallColor: COMMERCIAL_WALLS[Math.floor(rng() * COMMERCIAL_WALLS.length)],
-        roofColor: 0x1e293b,
-        accentColor: COMMERCIAL_ACCENTS[Math.floor(rng() * COMMERCIAL_ACCENTS.length)],
+        wallColor: rng() < 0.6 ? style.wallHex : COMMERCIAL_WALLS[Math.floor(rng() * COMMERCIAL_WALLS.length)],
+        roofColor: style.roofHex,
+        accentColor: style.accentHex,
       });
     }
     const dtPropKinds: ChunkPropPlacement['kind'][] = ['wayfinder', 'charger', 'vending', 'glow_planter'];
@@ -880,31 +894,46 @@ export function generateChunkRecipe(cx: number, cz: number): ChunkRecipe {
   }
 
   // =========================================================================
-  // 4. OUTER FRONTIER CHUNKS (Countryside, Northern Forest, Desert Shrubs)
+  // 4. OUTER FRONTIER CHUNKS (Countryside, Northern Forest, Desert Shrubs, Reserved Sparse Scrub)
   // =========================================================================
   if (!inCommercial && !inSuburbs && (Math.abs(centerX) > 320 || Math.abs(centerZ) > 320)) {
+    const centerStyle = sampleBlendedDistrictStyle(centerX, centerZ);
+    const isReservedCenter = centerStyle.isReserved;
     const isDesertSouth = centerX > 250 && centerZ > 260;
-    const treeQuota = isDesertSouth ? 2 : 7;
+    const treeQuota = isReservedCenter ? 3 : isDesertSouth ? 2 : Math.round(5 + centerStyle.density * 6);
     for (let t = 0; t < treeQuota; t++) {
-      const tx = minX + 14 + rng() * (CHUNK_SIZE - 28);
-      const tz = minZ + 14 + rng() * (CHUNK_SIZE - 28);
-      if (isBlockedPlacement(cx, cz, tx, tz, 7.0)) continue;
+      const tx = minX + 18 + rng() * (CHUNK_SIZE - 36);
+      const tz = minZ + 18 + rng() * (CHUNK_SIZE - 36);
+      // Allow sparse frontier trees even inside reserved districts, while avoiding roads/water/skyway
+      if (
+        tx < WORLD_COUNTRY_BOUNDS.minX + 24 ||
+        tx > WORLD_COUNTRY_BOUNDS.maxX - 24 ||
+        tz < WORLD_COUNTRY_BOUNDS.minZ + 24 ||
+        tz > WORLD_COUNTRY_BOUNDS.maxZ - 24
+      ) continue;
+      if (isPointInSkywayCorridor(tx, tz, 10)) continue;
+      if (distSqToChunkRoads(cx, cz, tx, tz) < 49) continue;
+      const ty = getTerrainHeight(tx, tz);
+      if (ty < WATER_SURFACE_Y + 0.45) continue;
+      if (!isReservedCenter && isBlockedPlacement(cx, cz, tx, tz, 7.0)) continue;
       trees.push({
         x: tx,
-        y: getTerrainHeight(tx, tz),
+        y: ty,
         z: tz,
-        scale: 0.95 + rng() * 0.55,
+        scale: isReservedCenter ? 0.85 + rng() * 0.45 : 0.95 + rng() * 0.55,
         rotY: rng() * Math.PI * 2,
         variant: (t % 3) as 0 | 1 | 2,
       });
     }
-    wildlifeHooks.push({
-      id: `${key}-wild`,
-      x: centerX,
-      y: getTerrainHeight(centerX, centerZ),
-      z: centerZ,
-      biome: 'wild',
-    });
+    if (!isReservedCenter) {
+      wildlifeHooks.push({
+        id: `${key}-wild`,
+        x: centerX,
+        y: getTerrainHeight(centerX, centerZ),
+        z: centerZ,
+        biome: 'wild',
+      });
+    }
   }
 
   // Coastal water slab needed if chunk lies in southern bay outside legacy Coastal patch

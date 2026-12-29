@@ -42,7 +42,7 @@ export const CITY_MISSION_MARKERS: readonly CityMissionMarkerDef[] = [
   },
   {
     id: 'hales_hideout',
-    title: "HALE'S HIDEOUT",
+    title: 'THE NEST',
     subtitle: 'Abandoned Subway Entrance',
     x: HIDEOUT_POS.x + 4.4,
     y: 0.24,

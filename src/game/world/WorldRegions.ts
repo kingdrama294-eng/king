@@ -57,10 +57,10 @@ export interface ShardSpawnDef {
 }
 
 export const WORLD_COUNTRY_BOUNDS: RegionBounds = {
-  minX: -2240,
-  maxX: 2240,
-  minZ: -2240,
-  maxZ: 2240,
+  minX: -3840,
+  maxX: 3840,
+  minZ: -3840,
+  maxZ: 3840,
 };
 
 export const REGION_DEFINITIONS: RegionDefinition[] = [
@@ -292,6 +292,30 @@ export const DISCOVERY_LOCATIONS: DiscoveryLocationDef[] = [
     discoverRadius: 34,
     description:
       'Old stone clocktower restored with modern glass atrium panels and illuminated clock faces, rising high above the Lowell rooftops at the heart of Clocktower Square.',
+  },
+  {
+    id: 'loc-meridian-skyway',
+    name: 'The Meridian Skyway',
+    regionId: 'central',
+    category: 'landmark',
+    x: 38,
+    y: 29,
+    z: 328,
+    discoverRadius: 56,
+    description:
+      'Twelve-lane elevated futuristic highway curving high above Meridian City with glowing holographic lane markers, overhead digital gantries, overhead flying car lanes, and a tunnel bored through a glass office skyscraper.',
+  },
+  {
+    id: 'loc-skyway-bridge',
+    name: 'Skyway Bridge',
+    regionId: 'coastal',
+    category: 'landmark',
+    x: -495,
+    y: 31,
+    z: 588,
+    discoverRadius: 68,
+    description:
+      'Sweeping long suspension bridge extending the Meridian Skyway across Sapphire Bay with towering illuminated pylons and glowing cyan suspension cables.',
   },
   {
     id: 'loc-mcpd-hq',
@@ -644,6 +668,79 @@ export const DISCOVERY_LOCATIONS: DiscoveryLocationDef[] = [
     z: 755,
     discoverRadius: 30,
     description: 'Secluded geothermal canyon spring behind red sandstone mesas.',
+  },
+  {
+    id: 'loc-the-vault',
+    name: 'THE VAULT (Sublevels -10 to -30)',
+    regionId: 'central',
+    category: 'hidden',
+    x: -26,
+    y: -18,
+    z: -165,
+    discoverRadius: 16,
+    description:
+      'Sealed 20-level underground research vault beneath KILLA Tower & Campus (400×400 reserved volume). Entered via the KILLA Tower Service Annex freight elevator.',
+  },
+  {
+    id: 'loc-service-annex',
+    name: 'KILLA Tower Service Annex',
+    regionId: 'central',
+    category: 'facility',
+    x: -26,
+    y: 0.28,
+    z: -165,
+    discoverRadius: 28,
+    description:
+      'Windowless concrete and steel loading annex on KILLA Campus with guarded gate, truck bay, security desk, and the freight elevator to Sublevels -10 to -30.',
+  },
+  {
+    id: 'loc-campus-annex-roof',
+    name: 'CAMPUS ANNEX ROOF',
+    regionId: 'central',
+    category: 'landmark',
+    x: -68,
+    y: 32.0,
+    z: -166,
+    discoverRadius: 42,
+    description:
+      'Wide mid-rise KILLA Campus rooftop (~74×74m) overlooking KILLA Tower with helipad, antenna mast, water tanks, and the locked Ascent Shaft elevator housing.',
+  },
+  {
+    id: 'loc-arena-service-tunnel',
+    name: 'Arena Service Tunnel',
+    regionId: 'central',
+    category: 'hidden',
+    x: -62,
+    y: -25.0,
+    z: -240,
+    discoverRadius: 18,
+    description:
+      'Sealed underground maintenance tunnel connecting the stage shaft beneath Meridian Arena to THE VAULT Sublevel -16.',
+  },
+  {
+    id: 'loc-ascent-shaft',
+    name: 'The Ascent Shaft',
+    regionId: 'central',
+    category: 'hidden',
+    x: -68,
+    y: 32.0,
+    z: -166,
+    discoverRadius: 14,
+    description:
+      'Vertical elevator shaft rising from Hollow\'s Chamber (Sublevel -30) to the locked rooftop housing on CAMPUS ANNEX ROOF.',
+  },
+  {
+    id: 'loc-stratosphere',
+    name: 'The Stratosphere',
+    regionId: 'central',
+    category: 'hidden',
+    x: 0,
+    y: 520.0,
+    z: 0,
+    discoverRadius: 240,
+    requiresSupernatural: 'flight',
+    description:
+      'Upper altitude band above the storm and cloud layers (360m–790m). Near-black starfield, thin air, glowing horizon band, curved Earth arc, and Meridian reduced to lights below.',
   },
 ];
 

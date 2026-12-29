@@ -240,6 +240,19 @@ export const KILLA_FILE_DEFS: readonly KillaFileDef[] = [
     z: -48,
     body: 'SUBJECT 04. LINEAGE: DERIVED FROM DISCARD D-12. [██████████████████████████████████] PUBLIC DESIGNATION: BLINK. [██████████████████████████] NOTE: RETENTION TIED TO TELEVISION APPROVAL RATINGS.',
   },
+  {
+    id: 'kf-brian-manifest',
+    code: 'KILLA-CONVOY-06',
+    title: 'Discard Program Convoy Manifest',
+    author: 'KILLA Logistics · GENESIS Routing',
+    category: 'CLASSIFIED',
+    locationHint: 'Recovered from Brian · Zero Second',
+    regionName: 'Skyway Bridge',
+    x: -495,
+    y: 34,
+    z: 588,
+    body: 'DISCARD ARCHIVE TRANSFER — SUBLEVEL -30 TO COLD STORAGE. ESCORT: ARMORED CONVOY 01–04. AUTO-ROUTING OVERRIDE: ACTIVE (GENESIS). [████████████████████████] APPENDED NOTE: Vessel compatibility: confirmed.',
+  },
 ];
 
 interface LiveKillaDrive {
@@ -659,7 +672,7 @@ export class OpenWorldActivities {
     addEmbersToSave(reward);
     this.sound.playEventClear();
     this.particles.emitBurst(ev.anchor, 24, 0x22c55e, 6.5, 0.75, 20, 2.8);
-    this.resultBanner = `${ev.title} Resolved · +${reward} Embers`;
+    this.resultBanner = `${ev.title} Resolved · +${reward} Kindling`;
     this.resultBannerTimer = 4.2;
     this.clearStreetEvent();
     this.eventCooldown = 18.0;
@@ -890,7 +903,7 @@ export class OpenWorldActivities {
             saveFlightChallengeBestTimeInSave(this.activeChallenge.id, elapsedMs, bonus);
             this.sound.playChallengeWin();
             const secText = (elapsedMs / 1000).toFixed(2);
-            completedChallengeBanner = `${this.activeChallenge.title}: ${secText}s (${medal.toUpperCase()}) · +${bonus} Embers`;
+            completedChallengeBanner = `${this.activeChallenge.title}: ${secText}s (${medal.toUpperCase()}) · +${bonus} Kindling`;
             this.resultBanner = completedChallengeBanner;
             this.resultBannerTimer = 5.5;
             this.challengeStartCooldown = 3.0;

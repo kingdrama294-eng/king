@@ -2,7 +2,8 @@ import { Compass } from 'lucide-react';
 import { useEffect, useMemo, useRef } from 'react';
 import { getRailMapPolyline } from '../game/transit/RailNetwork';
 import { PlayerTelemetry } from '../game/types';
-import { PHONIX_ROAD_GRAPH } from '../game/world/RoadGraph';
+import { getFutureExpansionGates, PHONIX_ROAD_GRAPH } from '../game/world/RoadGraph';
+import { WORLD_DISTRICTS } from '../game/world/WorldPlan';
 import { REGION_DEFINITIONS } from '../game/world/WorldRegions';
 
 interface MinimapHUDProps {
@@ -19,6 +20,7 @@ export function MinimapHUD({ telemetry, onOpenMap }: MinimapHUDProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const railPolyline = useMemo(() => getRailMapPolyline(), []);
   const roadEdges = useMemo(() => PHONIX_ROAD_GRAPH.getEdges(), []);
+  const expansionGates = useMemo(() => getFutureExpansionGates(), []);
   const regionDef = useMemo(
     () =>
       REGION_DEFINITIONS.find((r) => r.id === telemetry.world.currentRegionId) ??
@@ -62,6 +64,33 @@ export function MinimapHUD({ telemetry, onOpenMap }: MinimapHUDProps) {
       my: HALF + (wz - pz) * SCALE,
     });
 
+    // Nearby WorldPlan district polygons (reserved plots darkened as unexplored)
+    for (let i = 0; i < WORLD_DISTRICTS.length; i++) {
+      const dist = WORLD_DISTRICTS[i];
+      const poly = dist.polygon;
+      if (poly.length < 3) continue;
+      ctx.save();
+      ctx.beginPath();
+      for (let k = 0; k < poly.length; k++) {
+        const m = toMini(poly[k].x, poly[k].z);
+        if (k === 0) ctx.moveTo(m.mx, m.my);
+        else ctx.lineTo(m.mx, m.my);
+      }
+      ctx.closePath();
+      ctx.globalAlpha = dist.status === 'reserved' ? 0.42 : 0.16;
+      ctx.fillStyle = dist.status === 'reserved' ? '#020617' : dist.palette.mapHex;
+      ctx.fill();
+      ctx.globalAlpha = dist.status === 'reserved' ? 0.55 : 0.35;
+      ctx.strokeStyle =
+        dist.status === 'reserved'
+          ? 'rgba(245, 158, 11, 0.55)'
+          : dist.bossColorHex ?? 'rgba(148, 163, 184, 0.4)';
+      ctx.lineWidth = 0.8;
+      if (dist.status === 'reserved') ctx.setLineDash([3, 3]);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // Nearby city building silhouettes underneath roads
     const nearbyBuildings = telemetry.act2.nearbyBuildings;
     if (nearbyBuildings.length > 0) {
@@ -94,14 +123,24 @@ export function MinimapHUD({ telemetry, onOpenMap }: MinimapHUDProps) {
         if (k === 0) ctx.moveTo(m.mx, m.my);
         else ctx.lineTo(m.mx, m.my);
       }
-      ctx.strokeStyle =
-        edge.def.roadType === 'highway'
+      ctx.strokeStyle = edge.def.skywayLink
+        ? 'rgba(250, 204, 21, 0.9)'
+        : edge.def.roadType === 'highway'
           ? 'rgba(226, 232, 240, 0.85)'
           : edge.def.roadType === 'dirt'
             ? 'rgba(180, 128, 62, 0.55)'
             : 'rgba(148, 163, 184, 0.52)';
-      ctx.lineWidth = edge.def.roadType === 'highway' ? 2.4 : 1.3;
+      ctx.lineWidth = edge.def.skywayLink || edge.def.roadType === 'highway' ? 2.4 : 1.3;
       ctx.stroke();
+    }
+
+    // Future expansion barrier gates
+    for (let i = 0; i < expansionGates.length; i++) {
+      const g = expansionGates[i];
+      if (Math.abs(g.x - px) > cullRange || Math.abs(g.z - pz) > cullRange) continue;
+      const gm = toMini(g.x, g.z);
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(gm.mx - 2.5, gm.my - 2.5, 5, 5);
     }
 
     // Nearby Maglev rail line
@@ -145,7 +184,7 @@ export function MinimapHUD({ telemetry, onOpenMap }: MinimapHUDProps) {
       ctx.restore();
     }
 
-    // Hale's Hideout Subway Entrance (-93.6, 56)
+    // THE NEST Subway Entrance (-93.6, 56)
     if (Math.abs(-93.6 - px) <= cullRange && Math.abs(56 - pz) <= cullRange) {
       const hm = toMini(-93.6, 56);
       ctx.beginPath();
@@ -384,7 +423,7 @@ export function MinimapHUD({ telemetry, onOpenMap }: MinimapHUDProps) {
     ctx.lineWidth = 1.2;
     ctx.stroke();
     ctx.restore();
-  }, [telemetry, railPolyline, roadEdges, regionDef]);
+  }, [telemetry, railPolyline, roadEdges, expansionGates, regionDef]);
 
   return (
     <button
