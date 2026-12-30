@@ -128,6 +128,13 @@ export class DynamicObjectManager {
     size: ExplosionSize,
     debrisColor?: number,
   ) => void;
+  public onWaterSplash?: (
+    x: number,
+    z: number,
+    speed: number,
+    weight: number,
+  ) => void;
+  public waterSurfaceY = -0.35;
 
   constructor(
     private readonly collisionWorld: CollisionWorld,
@@ -524,7 +531,20 @@ export class DynamicObjectManager {
       prop.velocity.x *= drag;
       prop.velocity.z *= drag;
 
+      const prevPropY = prop.mesh.position.y;
       prop.mesh.position.addScaledVector(prop.velocity, dt);
+      if (
+        prevPropY > this.waterSurfaceY &&
+        prop.mesh.position.y <= this.waterSurfaceY &&
+        prop.velocity.y < -1.2
+      ) {
+        this.onWaterSplash?.(
+          prop.mesh.position.x,
+          prop.mesh.position.z,
+          prop.velocity.length(),
+          prop.weight,
+        );
+      }
       prop.mesh.rotation.x += prop.angularVelocity.x * dt;
       prop.mesh.rotation.y += prop.angularVelocity.y * dt;
       prop.mesh.rotation.z += prop.angularVelocity.z * dt;

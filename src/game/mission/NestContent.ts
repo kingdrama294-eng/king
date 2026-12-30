@@ -8,6 +8,11 @@ import {
   NestBroadcastDef,
 } from '../types';
 import { MISSION_7_KILLA_BROADCAST } from './Mission7PartCContent';
+import {
+  MISSION_8_ABSORBED_BROADCAST,
+  MISSION_8_KILLA_BROADCAST,
+  MISSION_8_SPARED_BROADCAST,
+} from './Mission8Content';
 
 export type NestDayPhase = 'morning' | 'afternoon' | 'evening' | 'night';
 
@@ -391,6 +396,7 @@ export function getAvailableNestBroadcasts(
   act2Completed: readonly Act2MissionId[],
   heroChoices: Record<string, 'spared' | 'absorbed'>,
   vaultComplete = false,
+  mission8Complete = false,
 ): NestBroadcastDef[] {
   const list: NestBroadcastDef[] = [];
   const m2 = NEST_BROADCASTS.find((b) => b.id === 'm2_escape');
@@ -411,6 +417,14 @@ export function getAvailableNestBroadcasts(
   }
   if (vaultComplete) {
     list.push(MISSION_7_KILLA_BROADCAST);
+  }
+  if (mission8Complete) {
+    list.push(MISSION_8_KILLA_BROADCAST);
+    if (heroChoices['mark'] === 'absorbed') {
+      list.push(MISSION_8_ABSORBED_BROADCAST);
+    } else {
+      list.push(MISSION_8_SPARED_BROADCAST);
+    }
   }
   return list;
 }

@@ -46,6 +46,8 @@ export interface AbilityContext {
     heat: number,
   ) => void;
   onIgniteProp?: (prop: DynamicProp, heat: number) => void;
+  isWaterAt?: (x: number, y: number, z: number) => boolean;
+  onFireFizzle?: (pos: THREE.Vector3) => void;
 }
 
 export abstract class SupernaturalAbility {

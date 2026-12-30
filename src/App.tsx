@@ -928,6 +928,8 @@ export default function App() {
     setMapOpen(false);
     setCustomizeOpen(false);
     setPauseOpen(false);
+    setDevMenuOpen(false);
+    setHideoutModalTab(null);
     engineRef.current?.returnToTitle();
     setSaveRev((r) => r + 1);
   }, []);
@@ -945,6 +947,8 @@ export default function App() {
     setMapOpen(false);
     setCustomizeOpen(false);
     setPauseOpen(false);
+    setDevMenuOpen(false);
+    setHideoutModalTab(null);
     engineRef.current?.restartFromLastCheckpoint();
   }, []);
 
@@ -1392,8 +1396,85 @@ export default function App() {
     engineRef.current?.devToggleMission8Storm();
   }, []);
 
+  const handleDismissMission8Ending = useCallback(() => {
+    engineRef.current?.dismissMission8Ending();
+  }, []);
+
+  const handleCloseLoadoutOverflow = useCallback(() => {
+    engineRef.current?.closeLoadoutOverflow();
+  }, []);
+
+  const handleDevStartMission8 = useCallback(
+    (phase?: 'opening' | 'phase1' | 'phase2' | 'phase3' | 'choice' | 'dive' | 'complete') => {
+      engineRef.current?.startMission8(phase ?? 'opening');
+    },
+    [],
+  );
+
+  const handleDevJumpMission8Phase = useCallback(
+    (phase: 'opening' | 'phase1' | 'phase2' | 'phase3' | 'choice' | 'dive' | 'complete') => {
+      engineRef.current?.devJumpMission8Phase(phase);
+    },
+    [],
+  );
+
+  const handleDevTriggerMission8Counter = useCallback(
+    (prevHeroId: 'drake' | 'emily' | 'kai' | 'brian', outcome: 'spared' | 'absorbed') => {
+      engineRef.current?.devTriggerMission8Counter(prevHeroId, outcome);
+    },
+    [],
+  );
+
+  const handleDevTeleportStratosphere = useCallback(() => {
+    engineRef.current?.devTeleportStratosphere();
+  }, []);
+
+  const handleDevToggleThinAir = useCallback(() => {
+    engineRef.current?.devToggleThinAir();
+  }, []);
+
+  const handleDevToggleAirDebug = useCallback(() => {
+    engineRef.current?.devToggleAirDebug();
+  }, []);
+
+  const handleDevToggleLearningDebug = useCallback(() => {
+    engineRef.current?.devToggleLearningDebug();
+  }, []);
+
+  const handleDevSetMarkOutcome = useCallback((outcome: 'spared' | 'absorbed') => {
+    engineRef.current?.devSetMarkOutcome(outcome);
+  }, []);
+
+  const handleDevOpenLoadoutOverflow = useCallback(() => {
+    engineRef.current?.devOpenLoadoutOverflow();
+  }, []);
+
   const handleDevTeleportServiceAnnex = useCallback(() => {
     engineRef.current?.devTeleportServiceAnnex();
+  }, []);
+
+  const handleDevTeleportBayTarget = useCallback((targetId: string) => {
+    engineRef.current?.devTeleportToBayTarget(targetId);
+  }, []);
+
+  const handleDevToggleIslandFogGate = useCallback(() => {
+    engineRef.current?.devToggleIslandFogGate();
+  }, []);
+
+  const handleDevToggleWaterRoutesOverlay = useCallback(() => {
+    engineRef.current?.devToggleWaterRoutesOverlay();
+  }, []);
+
+  const handleDevSpawnPatrolBoat = useCallback(() => {
+    engineRef.current?.devSpawnPatrolBoat();
+  }, []);
+
+  const handleDevToggleBoatRadii = useCallback(() => {
+    engineRef.current?.devToggleBoatRadii();
+  }, []);
+
+  const handleDevToggleInfiniteBreath = useCallback(() => {
+    engineRef.current?.devToggleInfiniteBreath();
   }, []);
 
   const handleDevTeleportCampusAnnexRoof = useCallback(() => {
@@ -1585,6 +1666,8 @@ export default function App() {
           onDismissVaultComingSoon={handleDismissVaultComingSoon}
           onExitVault={handleExitVault}
           onDismissMission7RooftopEnding={handleDismissMission7RooftopEnding}
+          onDismissMission8Ending={handleDismissMission8Ending}
+          onCloseLoadoutOverflow={handleCloseLoadoutOverflow}
         />
       )}
 
@@ -1785,6 +1868,21 @@ export default function App() {
           onToggleRosaCalmed={handleDevToggleRosaCalmed}
           onSetHaleConfession={handleDevSetHaleConfession}
           onSetHeroChoiceForTest={handleDevSetHeroChoiceForTest}
+          onStartMission8={handleDevStartMission8}
+          onJumpMission8Phase={handleDevJumpMission8Phase}
+          onTriggerMission8Counter={handleDevTriggerMission8Counter}
+          onTeleportStratosphere={handleDevTeleportStratosphere}
+          onToggleThinAir={handleDevToggleThinAir}
+          onToggleAirDebug={handleDevToggleAirDebug}
+          onToggleLearningDebug={handleDevToggleLearningDebug}
+          onSetMarkOutcome={handleDevSetMarkOutcome}
+          onOpenLoadoutOverflow={handleDevOpenLoadoutOverflow}
+          onTeleportBayTarget={handleDevTeleportBayTarget}
+          onToggleIslandFogGate={handleDevToggleIslandFogGate}
+          onToggleWaterRoutesOverlay={handleDevToggleWaterRoutesOverlay}
+          onSpawnPatrolBoat={handleDevSpawnPatrolBoat}
+          onToggleBoatRadii={handleDevToggleBoatRadii}
+          onToggleInfiniteBreath={handleDevToggleInfiniteBreath}
           onClose={handleCloseDevMenu}
         />
       )}

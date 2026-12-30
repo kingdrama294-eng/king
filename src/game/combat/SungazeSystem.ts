@@ -212,6 +212,8 @@ export class SungazeSystem {
 
   // Upgrade multipliers (synced from StorySave)
   private heatCapacityMult = 1.0;
+  private thinAirHeatCapMult = 1.0;
+  private daybreakLocked = false;
   private heatRecoveryMult = 1.0;
   private daybreakCooldownMult = 1.0;
 
@@ -458,8 +460,20 @@ export class SungazeSystem {
     return BALANCE.sungaze.maxHeat * this.heatCapacityMult;
   }
 
+  public setThinAirHeatCapMult(mult: number): void {
+    this.thinAirHeatCapMult = Math.max(0.35, Math.min(1.0, mult));
+  }
+
+  public setDaybreakLocked(locked: boolean): void {
+    this.daybreakLocked = locked;
+    if (locked && this.activeForm === 'daybreak') {
+      this.activeForm = 'none';
+      this.cancelInput();
+    }
+  }
+
   public getEffectiveMaxHeat(): number {
-    const base = this.getBaseMaxHeat();
+    const base = this.getBaseMaxHeat() * this.thinAirHeatCapMult;
     return this.callbacks.isBurnoutActive()
       ? base * BALANCE.sungaze.burnoutMaxHeatRatio
       : base;
@@ -745,6 +759,13 @@ export class SungazeSystem {
 
   private fireDaybreak(bypassAirborneCheck = false): void {
     const cfg = BALANCE.sungaze.daybreak;
+    if (this.daybreakLocked) {
+      this.daybreakBlockedReason = 'Daybreak disabled in the Stratosphere';
+      this.daybreakBlockedMsgTimer = 1.8;
+      this.activeForm = 'none';
+      this.sound.playUiClick();
+      return;
+    }
     const blockedReason = this.callbacks.getDaybreakBlockedReason();
     if (!bypassAirborneCheck && (blockedReason || !this.callbacks.isOutdoorsForDaybreak())) {
       this.daybreakBlockedReason = blockedReason ?? 'Daybreak requires open sky while flying';

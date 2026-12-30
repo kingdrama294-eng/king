@@ -7,6 +7,7 @@ import { SKYWAY_BRIDGE_CENTER_POS } from './MeridianSkywayBuilder';
 import { FLIGHT_CHALLENGE_DEFS, KILLA_FILE_DEFS } from './OpenWorldActivities';
 import { validateRoadGraph } from './RoadGraph';
 import { UndergroundValidationReport, validateUndergroundLayer } from './UndergroundPlan';
+import { UnderwaterValidationReport, validateWaterAndUnderwaterLayer } from './WaterPlan';
 import { getWorldDistrictAt, WORLD_MASTER_BOUNDS } from './WorldPlan';
 
 export interface WorldValidationReport {
@@ -25,6 +26,7 @@ export interface WorldValidationReport {
   mission7AnnexReady: boolean;
   mission8SkyReady: boolean;
   underground: UndergroundValidationReport;
+  underwater: UnderwaterValidationReport;
   totalColliders: number;
   buildingsInRoads: number;
   issues: string[];
@@ -50,6 +52,7 @@ function isInMasterBounds(x: number, z: number): boolean {
 export function runWorldValidator(collisionWorld?: CollisionWorld): WorldValidationReport {
   const roadReport = validateRoadGraph();
   const underground = validateUndergroundLayer();
+  const underwater = validateWaterAndUnderwaterLayer();
   const issues: string[] = [];
 
   if (roadReport.disconnectedEdges.length > 0) {
@@ -71,6 +74,9 @@ export function runWorldValidator(collisionWorld?: CollisionWorld): WorldValidat
   }
   for (const ugIssue of underground.issues) {
     issues.push(ugIssue);
+  }
+  for (const uwIssue of underwater.issues) {
+    issues.push(uwIssue);
   }
 
   const anchors: { label: string; x: number; y: number; z: number; airborne?: boolean }[] = [];
@@ -125,6 +131,32 @@ export function runWorldValidator(collisionWorld?: CollisionWorld): WorldValidat
     z: SKYWAY_BRIDGE_CENTER_POS.z,
     airborne: true,
   });
+
+  // Mission 8A/8B Drift Island, Barge Graveyard & Harbor Patrol Station
+  const di = BALANCE.bay.driftIsland;
+  const bg = BALANCE.bay.bargeGraveyard;
+  const ps = BALANCE.bay.patrolStation;
+  anchors.push({ label: 'Bay:HarborPatrolStation', x: ps.centerX, y: ps.padY, z: ps.centerZ });
+  anchors.push({ label: 'Bay:BargeGraveyard', x: bg.centerX, y: BALANCE.bay.waterSurfaceY, z: bg.centerZ, airborne: true });
+  anchors.push({ label: 'Bay:DriftIsland', x: di.centerX, y: di.deckY, z: di.centerZ, airborne: true });
+  for (const [placeKey, place] of Object.entries(di.places)) {
+    anchors.push({
+      label: `Drift:${placeKey}`,
+      x: place.x,
+      y: place.y,
+      z: place.z,
+      airborne: true,
+    });
+  }
+  for (const ds of di.diveSites) {
+    anchors.push({
+      label: `Dive:${ds.id}`,
+      x: ds.x,
+      y: ds.y,
+      z: ds.z,
+      airborne: true,
+    });
+  }
 
   const anchorsOutsideActive: string[] = [];
   const anchorsMissingGround: string[] = [];
@@ -204,6 +236,7 @@ export function runWorldValidator(collisionWorld?: CollisionWorld): WorldValidat
     mission7AnnexReady,
     mission8SkyReady,
     underground,
+    underwater,
     totalColliders,
     buildingsInRoads,
     issues,

@@ -24,6 +24,7 @@ import {
 } from '../game/types';
 import { getFutureExpansionGates, PHONIX_ROAD_GRAPH } from '../game/world/RoadGraph';
 import { WORLD_DISTRICTS } from '../game/world/WorldPlan';
+import { WATER_ROUTES } from '../game/world/WaterPlan';
 import { BALANCE } from '../game/config/BalanceConfig';
 import { loadStorySave } from '../game/mission/StorySave';
 import { getUndergroundVolume } from '../game/world/UndergroundPlan';
@@ -223,6 +224,94 @@ export function WorldMapModal({
     ctx.lineWidth = 1.5;
     ctx.stroke();
     ctx.restore();
+
+    // 3b. Water Routes Layer (Smuggler channel, shipping approach, KILLA patrol lanes)
+    const bayTel = telemetry.bay;
+    const showRoutes = Boolean(bayTel?.showWaterRoutes || world.exploredCells.length > 0);
+    if (showRoutes) {
+      for (const route of WATER_ROUTES) {
+        if (route.waypoints.length < 2) continue;
+        ctx.save();
+        ctx.beginPath();
+        route.waypoints.forEach((wp, idx) => {
+          const p = worldToMap(wp.x, wp.z);
+          if (idx === 0) ctx.moveTo(p.mx, p.my);
+          else ctx.lineTo(p.mx, p.my);
+        });
+        if (route.kind === 'smuggler') {
+          ctx.strokeStyle = 'rgba(245, 194, 88, 0.65)';
+          ctx.setLineDash([5, 4]);
+          ctx.lineWidth = 1.6;
+        } else if (route.kind === 'patrol') {
+          ctx.strokeStyle = 'rgba(248, 113, 113, 0.52)';
+          ctx.setLineDash([3, 4]);
+          ctx.lineWidth = 1.3;
+        } else {
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.6)';
+          ctx.lineWidth = 1.6;
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // 3c. Barge Graveyard, Patrol Station & Dive Sites markers
+    {
+      const bg = BALANCE.bay.bargeGraveyard;
+      const bp = worldToMap(bg.centerX, bg.centerZ);
+      ctx.save();
+      ctx.fillStyle = '#a16207';
+      ctx.fillRect(bp.mx - 4, bp.my - 4, 8, 8);
+      ctx.font = '700 8px Inter, system-ui, sans-serif';
+      ctx.fillStyle = '#fde68a';
+      ctx.fillText('BARGE GRAVEYARD', bp.mx + 7, bp.my + 3);
+      ctx.restore();
+
+      const ps = BALANCE.bay.patrolStation;
+      const pp = worldToMap(ps.centerX, ps.centerZ);
+      ctx.save();
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.arc(pp.mx, pp.my, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.font = '700 8px Inter, system-ui, sans-serif';
+      ctx.fillStyle = '#fecaca';
+      ctx.fillText('PATROL STN', pp.mx + 7, pp.my + 3);
+      ctx.restore();
+
+      if (bayTel?.showWaterRoutes || bayTel?.driftIslandReached) {
+        for (const ds of BALANCE.bay.driftIsland.diveSites) {
+          const dp = worldToMap(ds.x, ds.z);
+          ctx.save();
+          ctx.strokeStyle = '#22d3ee';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.arc(dp.mx, dp.my, 4.2, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // Fogged UNEXPLORED Drift Island mask until reached
+      if (!bayTel?.driftIslandReached) {
+        const di = BALANCE.bay.driftIsland;
+        const ip = worldToMap(di.centerX, di.centerZ);
+        const fogR = Math.max(18, Math.abs(worldToMap(di.centerX + 165, di.centerZ).mx - ip.mx));
+        ctx.save();
+        ctx.fillStyle = 'rgba(15, 23, 34, 0.86)';
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.arc(ip.mx, ip.my, fogR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.font = '700 8px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillText('UNEXPLORED', ip.mx, ip.my + 3);
+        ctx.restore();
+      }
+    }
 
     // 4. Silver Creek river in Rural Countryside
     ctx.save();

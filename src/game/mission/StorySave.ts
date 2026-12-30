@@ -439,6 +439,9 @@ export interface StorySaveData {
   vaultEntered: boolean;
   arenaTunnelExplored: boolean;
   rooftopElevatorUnlocked: boolean;
+  /** Mission 8A/8B Drift Island & Meridian Bay permanent location flags */
+  blackoutCompleted: boolean;
+  driftIslandReached: boolean;
   updatedAt: number;
 }
 
@@ -629,6 +632,8 @@ export function createDefaultStorySave(): StorySaveData {
     markWoundStage: 0,
     markSightingsDisabled: false,
     loadoutOverflowShown: false,
+    blackoutCompleted: false,
+    driftIslandReached: false,
     updatedAt: Date.now(),
   };
 }
@@ -1089,6 +1094,8 @@ export function loadStorySave(): StorySaveData | null {
           : 0,
       markSightingsDisabled: Boolean(parsed.markSightingsDisabled),
       loadoutOverflowShown: Boolean(parsed.loadoutOverflowShown),
+      blackoutCompleted: Boolean(parsed.blackoutCompleted),
+      driftIslandReached: Boolean(parsed.driftIslandReached),
       updatedAt:
         typeof parsed.updatedAt === 'number' && Number.isFinite(parsed.updatedAt)
           ? parsed.updatedAt
@@ -2002,9 +2009,10 @@ export function completeMission8InSave(
     ...current.reputationEvents.filter((e) => e.id !== 'm8_mark_fall'),
     {
       id: 'm8_mark_fall',
-      mission: 'mission8',
-      action: choice,
-      witnessed,
+      heroId: 'mark',
+      outcome: choice,
+      witnessType: witnessed,
+      weight: 1,
       timestamp: Date.now(),
     },
   ];
@@ -2075,6 +2083,24 @@ export function setShowTutorialPromptsInSave(show: boolean): StorySaveData {
   return saveStoryState({
     ...current,
     showTutorialPrompts: show,
+  });
+}
+
+export function setBlackoutCompletedInSave(completed: boolean): StorySaveData {
+  const current = loadStorySave() ?? createDefaultStorySave();
+  if (current.blackoutCompleted === completed) return current;
+  return saveStoryState({
+    ...current,
+    blackoutCompleted: completed,
+  });
+}
+
+export function setDriftIslandReachedInSave(reached: boolean): StorySaveData {
+  const current = loadStorySave() ?? createDefaultStorySave();
+  if (current.driftIslandReached === reached) return current;
+  return saveStoryState({
+    ...current,
+    driftIslandReached: reached,
   });
 }
 

@@ -146,6 +146,8 @@ export interface LiveGameHudProps {
   onDismissVaultComingSoon?: () => void;
   onExitVault?: () => void;
   onDismissMission7RooftopEnding?: () => void;
+  onDismissMission8Ending?: () => void;
+  onCloseLoadoutOverflow?: () => void;
 }
 
 export const LiveGameHud = memo(function LiveGameHud({
@@ -468,6 +470,21 @@ export const LiveDevMenuModal = memo(function LiveDevMenuModal({
   onTeleportFoundersLanding,
   onTeleportArenaTunnel,
   onTeleportAscentShaft,
+  onStartMission8,
+  onJumpMission8Phase,
+  onTriggerMission8Counter,
+  onTeleportStratosphere,
+  onToggleThinAir,
+  onToggleAirDebug,
+  onToggleLearningDebug,
+  onSetMarkOutcome,
+  onOpenLoadoutOverflow,
+  onTeleportBayTarget,
+  onToggleIslandFogGate,
+  onToggleWaterRoutesOverlay,
+  onSpawnPatrolBoat,
+  onToggleBoatRadii,
+  onToggleInfiniteBreath,
   onClose,
 }: {
   store: TelemetryStore;
@@ -553,6 +570,21 @@ export const LiveDevMenuModal = memo(function LiveDevMenuModal({
   onTeleportFoundersLanding?: () => void;
   onTeleportArenaTunnel?: () => void;
   onTeleportAscentShaft?: () => void;
+  onStartMission8?: (phase?: 'opening' | 'phase1' | 'phase2' | 'phase3' | 'choice' | 'dive' | 'complete') => void;
+  onJumpMission8Phase?: (phase: 'opening' | 'phase1' | 'phase2' | 'phase3' | 'choice' | 'dive' | 'complete') => void;
+  onTriggerMission8Counter?: (prevHeroId: 'drake' | 'emily' | 'kai' | 'brian', outcome: 'spared' | 'absorbed') => void;
+  onTeleportStratosphere?: () => void;
+  onToggleThinAir?: () => void;
+  onToggleAirDebug?: () => void;
+  onToggleLearningDebug?: () => void;
+  onSetMarkOutcome?: (outcome: 'spared' | 'absorbed') => void;
+  onOpenLoadoutOverflow?: () => void;
+  onTeleportBayTarget?: (targetId: string) => void;
+  onToggleIslandFogGate?: () => void;
+  onToggleWaterRoutesOverlay?: () => void;
+  onSpawnPatrolBoat?: () => void;
+  onToggleBoatRadii?: () => void;
+  onToggleInfiniteBreath?: () => void;
   onClose: () => void;
 }) {
   const invincible = useTelemetrySelector(store, (t) => t.combat.invincible);
@@ -573,6 +605,9 @@ export const LiveDevMenuModal = memo(function LiveDevMenuModal({
   const act2Missions = useTelemetrySelector(store, (t) => t.act2.act2Missions);
   const heroChoices = useTelemetrySelector(store, (t) => t.heroChoices);
   const cameraDebug = useTelemetrySelector(store, (t) => t.cameraDebug);
+  const stratosphereThinAirEnabled = useTelemetrySelector(store, (t) => Boolean(t.mission.stratosphere?.thinAirEnabled));
+  const stratosphereShowAirDebug = useTelemetrySelector(store, (t) => Boolean(t.mission.stratosphere?.showAirDebug));
+  const mission8ShowLearningDebug = useTelemetrySelector(store, (t) => Boolean(t.mission.mission8?.showLearningDebug));
   const emberTelemetry = useTelemetrySelector(store, (t) => t.ember);
   const sungazeTelemetry = useTelemetrySelector(store, (t) => t.sungaze);
   const toneCounts = useTelemetrySelector(store, (t) => t.act2.toneCounts);
@@ -583,6 +618,7 @@ export const LiveDevMenuModal = memo(function LiveDevMenuModal({
   const worldPlanDebug = useTelemetrySelector(store, (t) => t.worldPlanDebug);
   const nestTelemetry = useTelemetrySelector(store, (t) => t.act2.nest);
   const vaultTelemetry = useTelemetrySelector(store, (t) => t.mission.vault);
+  const bayTelemetry = useTelemetrySelector(store, (t) => t.bay);
 
   return (
     <MemoDevMenuModal
@@ -684,6 +720,25 @@ export const LiveDevMenuModal = memo(function LiveDevMenuModal({
       onTeleportFoundersLanding={onTeleportFoundersLanding}
       onTeleportArenaTunnel={onTeleportArenaTunnel}
       onTeleportAscentShaft={onTeleportAscentShaft}
+      stratosphereThinAirEnabled={stratosphereThinAirEnabled}
+      stratosphereShowAirDebug={stratosphereShowAirDebug}
+      mission8ShowLearningDebug={mission8ShowLearningDebug}
+      onStartMission8={onStartMission8}
+      onJumpMission8Phase={onJumpMission8Phase}
+      onTriggerMission8Counter={onTriggerMission8Counter}
+      onTeleportStratosphere={onTeleportStratosphere}
+      onToggleThinAir={onToggleThinAir}
+      onToggleAirDebug={onToggleAirDebug}
+      onToggleLearningDebug={onToggleLearningDebug}
+      onSetMarkOutcome={onSetMarkOutcome}
+      onOpenLoadoutOverflow={onOpenLoadoutOverflow}
+      bayTelemetry={bayTelemetry}
+      onTeleportBayTarget={onTeleportBayTarget}
+      onToggleIslandFogGate={onToggleIslandFogGate}
+      onToggleWaterRoutesOverlay={onToggleWaterRoutesOverlay}
+      onSpawnPatrolBoat={onSpawnPatrolBoat}
+      onToggleBoatRadii={onToggleBoatRadii}
+      onToggleInfiniteBreath={onToggleInfiniteBreath}
       onClose={onClose}
     />
   );

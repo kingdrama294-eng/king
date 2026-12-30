@@ -112,6 +112,13 @@ export class FireAbility extends SupernaturalAbility {
   }
 
   public override onPrimaryFire(ctx: AbilityContext): void {
+    const pPos = ctx.playerController.position;
+    if (ctx.playerController.isSubmerged() || ctx.isWaterAt?.(pPos.x, pPos.y + 1.0, pPos.z)) {
+      this.streamHeld = false;
+      this.streamTimer = 0;
+      ctx.onFireFizzle?.(pPos);
+      return;
+    }
     if (!ctx.energy.consume(FIREBALL_ENERGY_COST)) return;
     this.ensurePool(ctx.scene);
 
@@ -156,6 +163,12 @@ export class FireAbility extends SupernaturalAbility {
 
   public performFlameBurst(ctx: AbilityContext): void {
     if (this.burstCooldown > 0) return;
+    const pPosCheck = ctx.playerController.position;
+    if (ctx.playerController.isSubmerged() || ctx.isWaterAt?.(pPosCheck.x, pPosCheck.y + 1.0, pPosCheck.z)) {
+      this.burstCooldown = 0.6;
+      ctx.onFireFizzle?.(pPosCheck);
+      return;
+    }
     if (!ctx.energy.consume(FLAME_BURST_COST)) return;
 
     this.burstCooldown = 1.6;
@@ -250,6 +263,15 @@ export class FireAbility extends SupernaturalAbility {
       _stepVec.copy(fb.velocity).multiplyScalar(dt);
       const stepDist = _stepVec.length();
       _nextPos.copy(fb.position).add(_stepVec);
+
+      // Fizzle immediately if projectile enters water
+      if (ctx.isWaterAt?.(_nextPos.x, _nextPos.y, _nextPos.z)) {
+        fb.active = false;
+        fb.coreMesh.visible = false;
+        fb.haloMesh.visible = false;
+        ctx.onFireFizzle?.(_nextPos);
+        continue;
+      }
 
       // 1. Check hostile enemy hit
       let hitPoint: THREE.Vector3 | null = null;

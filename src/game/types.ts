@@ -729,6 +729,8 @@ export interface WorldPlanDebugTelemetry {
   mission8StormEnabled?: boolean;
   undergroundVolumes?: number;
   undergroundIssues?: string[];
+  waterRoutesOverlayVisible?: boolean;
+  underwaterIssues?: string[];
   totalColliders: number;
   issues: string[];
   timestamp: string | null;
@@ -1015,6 +1017,35 @@ export interface StratosphereTelemetry {
   memoryMb: number;
   peakMemoryMb: number;
   climbsCompleted: number;
+}
+
+export interface BayTelemetry {
+  inWater: boolean;
+  submerged: boolean;
+  swimmingFast: boolean;
+  waterDepth: number;
+  breath: number;
+  maxBreath: number;
+  breathRatio: number;
+  gasping: boolean;
+  infiniteBreath: boolean;
+  fireFizzledFlash: boolean;
+  hideSpotKind: 'pier' | 'barge' | 'buoy' | 'debris' | null;
+  patrolDetectRatio: number;
+  patrolAlertState: 'patrol' | 'investigate' | 'chase' | 'search';
+  patrolActiveCount: number;
+  sonarPingFlash: number;
+  driftFogActive: boolean;
+  driftFogPushRatio: number;
+  driftIslandUnlocked: boolean;
+  driftIslandReached: boolean;
+  nearLighthouseLamp: boolean;
+  lighthouseLit: boolean;
+  showWaterRoutes: boolean;
+  showBoatRadii: boolean;
+  bayChunksLoaded: number;
+  underwaterIssues: string[];
+  nearestDiveSiteLabel: string | null;
 }
 
 export interface Mission8CompleteStats {
@@ -1335,6 +1366,7 @@ export interface PlayerTelemetry {
   cameraDebug?: CameraDebugTelemetry;
   skywayDebug?: SkywayDebugTelemetry;
   worldPlanDebug?: WorldPlanDebugTelemetry;
+  bay?: BayTelemetry;
 }
 
 export interface ColliderBox {

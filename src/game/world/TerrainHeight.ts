@@ -100,6 +100,37 @@ export function getTerrainHeight(x: number, z: number): number {
     }
   }
 
+  // 3b. Deep Meridian Bay Seabed, Barge Graveyard Channel & Drift Island Shelf (z > 540)
+  if (x >= -1060 && x <= 260 && z > 540 && z <= 2280) {
+    const bayX = smoothstep(-1060, -860, x) * (1 - smoothstep(80, 260, x));
+    const bayZ = smoothstep(540, 680, z) * (1 - smoothstep(2080, 2280, z));
+    const bayBlend = bayX * bayZ;
+    // Gentle underwater ridge variation
+    const seabedRipple =
+      Math.sin(x * 0.014) * Math.cos(z * 0.013) * 1.15 +
+      Math.sin((x + z) * 0.008) * 0.65;
+    let bedH = -10.8 + seabedRipple;
+    // Slightly deeper trough through the Barge Graveyard channel (-360, 1180)
+    const dGrave = Math.hypot((x + 360) * 0.85, z - 1180);
+    if (dGrave < 260) {
+      bedH = THREE.MathUtils.lerp(bedH, -12.6, 1 - smoothstep(45, 260, dGrave));
+    }
+    // Shallow sandy shelf beneath Drift Island (-340, 1900)
+    const dIsland = Math.hypot(x - -340, z - 1900);
+    if (dIsland < 210) {
+      bedH = THREE.MathUtils.lerp(bedH, -2.6, 1 - smoothstep(70, 210, dIsland));
+    }
+    // Rocky outcrop rising for Drift Island Lighthouse (-432, 1958)
+    const dDriftRock = Math.hypot(x - -432, z - 1958);
+    if (dDriftRock < 42) {
+      bedH = Math.max(bedH, THREE.MathUtils.lerp(-2.6, 9.2, 1 - smoothstep(10, 42, dDriftRock)));
+    }
+    h = THREE.MathUtils.lerp(h, Math.min(h, bedH), bayBlend);
+    if (dDriftRock < 42) {
+      h = Math.max(h, THREE.MathUtils.lerp(-2.6, 9.2, 1 - smoothstep(10, 42, dDriftRock)));
+    }
+  }
+
   // 4. Rural Countryside (x in [-880..-280], z in [-460..220]) & Outer West Meadows (x < -1580)
   if (
     (x < -280 && x >= -900 && z >= -460 && z <= 220) ||

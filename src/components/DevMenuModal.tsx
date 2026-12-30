@@ -329,6 +329,25 @@ interface DevMenuModalProps {
   onTeleportFoundersLanding?: () => void;
   onTeleportArenaTunnel?: () => void;
   onTeleportAscentShaft?: () => void;
+  stratosphereThinAirEnabled?: boolean;
+  stratosphereShowAirDebug?: boolean;
+  mission8ShowLearningDebug?: boolean;
+  onStartMission8?: (phase?: 'opening' | 'phase1' | 'phase2' | 'phase3' | 'choice' | 'dive' | 'complete') => void;
+  onJumpMission8Phase?: (phase: 'opening' | 'phase1' | 'phase2' | 'phase3' | 'choice' | 'dive' | 'complete') => void;
+  onTriggerMission8Counter?: (prevHeroId: 'drake' | 'emily' | 'kai' | 'brian', outcome: 'spared' | 'absorbed') => void;
+  onTeleportStratosphere?: () => void;
+  onToggleThinAir?: () => void;
+  onToggleAirDebug?: () => void;
+  onToggleLearningDebug?: () => void;
+  onSetMarkOutcome?: (outcome: 'spared' | 'absorbed') => void;
+  onOpenLoadoutOverflow?: () => void;
+  bayTelemetry?: import('../game/types').BayTelemetry;
+  onTeleportBayTarget?: (targetId: string) => void;
+  onToggleIslandFogGate?: () => void;
+  onToggleWaterRoutesOverlay?: () => void;
+  onSpawnPatrolBoat?: () => void;
+  onToggleBoatRadii?: () => void;
+  onToggleInfiniteBreath?: () => void;
   onClose: () => void;
 }
 
@@ -431,12 +450,33 @@ export function DevMenuModal({
   onTeleportFoundersLanding,
   onTeleportArenaTunnel,
   onTeleportAscentShaft,
+  stratosphereThinAirEnabled,
+  stratosphereShowAirDebug,
+  mission8ShowLearningDebug,
+  onStartMission8,
+  onJumpMission8Phase,
+  onTriggerMission8Counter,
+  onTeleportStratosphere,
+  onToggleThinAir,
+  onToggleAirDebug,
+  onToggleLearningDebug,
+  onSetMarkOutcome,
+  onOpenLoadoutOverflow,
+  bayTelemetry,
+  onTeleportBayTarget,
+  onToggleIslandFogGate,
+  onToggleWaterRoutesOverlay,
+  onSpawnPatrolBoat,
+  onToggleBoatRadii,
+  onToggleInfiniteBreath,
   onClose,
 }: DevMenuModalProps) {
   const [foreshadowLevel, setForeshadowLevel] = useState<1 | 2 | 3 | 4>(4);
   const [sandboxBoss, setSandboxBoss] = useState<'drake' | 'emily' | 'kai' | 'brian'>('brian');
   const [sandboxPrevHero, setSandboxPrevHero] = useState<HeroId | 'none'>('drake');
   const [sandboxPrevOutcome, setSandboxPrevOutcome] = useState<'spared' | 'absorbed'>('spared');
+  const [m8CounterHero, setM8CounterHero] = useState<'drake' | 'emily' | 'kai' | 'brian'>('drake');
+  const [m8CounterOutcome, setM8CounterOutcome] = useState<'spared' | 'absorbed'>('spared');
   const [skywaySegInput, setSkywaySegInput] = useState<number>(0);
   if (!open) return null;
 
@@ -2338,6 +2378,278 @@ export function DevMenuModal({
                 ))}
               </div>
             )}
+          </div>
+
+          {/* Meridian Bay & Drift Island (Mission 8A/8B Locations) */}
+          <div className="rounded-lg border border-cyan-400/35 bg-cyan-950/20 p-3">
+            <div className="flex items-center justify-between">
+              <span className="font-mono-tabular text-[11px] font-bold tracking-wider text-cyan-300 uppercase">
+                Meridian Bay &amp; Drift Island
+              </span>
+              <span className="font-mono-tabular text-[10px] text-slate-400">
+                {bayTelemetry?.bayChunksLoaded ?? 0} chunks · {bayTelemetry?.patrolActiveCount ?? 0} boats
+              </span>
+            </div>
+
+            {onTeleportBayTarget && (
+              <div className="mt-2 grid grid-cols-3 gap-1 text-[9px]">
+                {[
+                  ['barge_graveyard', 'Graveyard'],
+                  ['patrol_station', 'Patrol Stn'],
+                  ['drift_tomas_house', "Tomas's House"],
+                  ['drift_dive_shed', 'Dive Shed'],
+                  ['drift_dock', 'The Dock'],
+                  ['drift_dees_gym', "Dee's Gym"],
+                  ['drift_pips_roof', "Pip's Roof"],
+                  ['drift_lighthouse', 'Lighthouse'],
+                  ['drift_common_kitchen', 'Kitchen'],
+                  ['drift_boat_yard', 'Boat Yard'],
+                  ['drift_cellar', 'Low Cellar'],
+                  ['dive-site-1', 'Dive Site 1'],
+                  ['dive-site-2', 'Dive Site 2'],
+                  ['dive-site-3', 'Dive Site 3'],
+                ].map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => onTeleportBayTarget(id)}
+                    className="rounded border border-cyan-400/30 bg-slate-900/70 px-1.5 py-1 font-semibold text-cyan-100 hover:bg-cyan-800/40"
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="mt-2 grid grid-cols-2 gap-1.5 text-[10px]">
+              {onToggleIslandFogGate && (
+                <button
+                  type="button"
+                  onClick={onToggleIslandFogGate}
+                  className={`rounded border px-2 py-1 font-bold ${
+                    bayTelemetry?.driftFogActive
+                      ? 'border-amber-300/70 bg-amber-600/35 text-amber-50'
+                      : 'border-emerald-400/50 bg-emerald-700/35 text-emerald-100'
+                  }`}
+                >
+                  Fog Gate: {bayTelemetry?.driftFogActive ? 'SEALED' : 'OPEN'}
+                </button>
+              )}
+              {onToggleWaterRoutesOverlay && (
+                <button
+                  type="button"
+                  onClick={onToggleWaterRoutesOverlay}
+                  className={`rounded border px-2 py-1 font-bold ${
+                    bayTelemetry?.showWaterRoutes
+                      ? 'border-cyan-300 bg-cyan-600/40 text-cyan-50'
+                      : 'border-white/15 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                  }`}
+                >
+                  Water/UW Overlay: {bayTelemetry?.showWaterRoutes ? 'ON' : 'OFF'}
+                </button>
+              )}
+              {onSpawnPatrolBoat && (
+                <button
+                  type="button"
+                  onClick={onSpawnPatrolBoat}
+                  className="rounded border border-rose-400/50 bg-rose-700/35 px-2 py-1 font-bold text-rose-100 hover:bg-rose-600/45"
+                >
+                  Spawn Patrol Boat
+                </button>
+              )}
+              {onToggleBoatRadii && (
+                <button
+                  type="button"
+                  onClick={onToggleBoatRadii}
+                  className={`rounded border px-2 py-1 font-bold ${
+                    bayTelemetry?.showBoatRadii
+                      ? 'border-rose-300 bg-rose-600/40 text-rose-50'
+                      : 'border-white/15 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                  }`}
+                >
+                  Boat Sight/Sonar: {bayTelemetry?.showBoatRadii ? 'ON' : 'OFF'}
+                </button>
+              )}
+              {onToggleInfiniteBreath && (
+                <button
+                  type="button"
+                  onClick={onToggleInfiniteBreath}
+                  className={`col-span-2 rounded border px-2 py-1 font-bold ${
+                    bayTelemetry?.infiniteBreath
+                      ? 'border-emerald-300 bg-emerald-600/40 text-emerald-50'
+                      : 'border-white/15 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                  }`}
+                >
+                  Infinite Breath: {bayTelemetry?.infiniteBreath ? 'ON' : 'OFF'}
+                </button>
+              )}
+            </div>
+            {bayTelemetry?.underwaterIssues && bayTelemetry.underwaterIssues.length > 0 && (
+              <div className="mt-2 rounded border border-rose-500/35 bg-rose-950/40 p-2 text-[10px] text-rose-200">
+                {bayTelemetry.underwaterIssues.map((iss, i) => (
+                  <div key={i}>• {iss}</div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Mission 8: GRAVITY & THE STRATOSPHERE */}
+          <div className="rounded-lg border border-sky-400/35 bg-sky-950/20 p-3">
+            <div className="flex items-center justify-between">
+              <span className="font-mono-tabular text-[11px] font-bold tracking-wider text-sky-300 uppercase">
+                Mission 8 · GRAVITY &amp; Stratosphere
+              </span>
+              <span className="font-mono-tabular text-[10px] text-slate-400">
+                {heroChoices?.mark ? heroChoices.mark.toUpperCase() : 'UNRESOLVED'}
+              </span>
+            </div>
+
+            <div className="mt-2 grid grid-cols-2 gap-1.5 text-[10px]">
+              {onStartMission8 && (
+                <button
+                  type="button"
+                  onClick={() => onStartMission8('opening')}
+                  className="rounded border border-amber-300/60 bg-amber-600/30 px-2 py-1 font-bold text-amber-100 hover:bg-amber-600/45"
+                >
+                  Start Mission 8
+                </button>
+              )}
+              {onTeleportStratosphere && (
+                <button
+                  type="button"
+                  onClick={onTeleportStratosphere}
+                  className="rounded border border-indigo-300/60 bg-indigo-600/30 px-2 py-1 font-bold text-indigo-100 hover:bg-indigo-600/45"
+                >
+                  Stratosphere (540m)
+                </button>
+              )}
+              {onOpenLoadoutOverflow && (
+                <button
+                  type="button"
+                  onClick={onOpenLoadoutOverflow}
+                  className="col-span-2 rounded border border-amber-400/50 bg-slate-900 px-2 py-1 font-bold text-amber-200 hover:bg-slate-800"
+                >
+                  Open 5-Powers Loadout Screen
+                </button>
+              )}
+            </div>
+
+            {onJumpMission8Phase && (
+              <div className="mt-2">
+                <div className="mb-1 text-[9px] font-bold tracking-wider text-slate-400 uppercase">
+                  Jump to Phase
+                </div>
+                <div className="grid grid-cols-4 gap-1 text-[10px]">
+                  {(['opening', 'phase1', 'phase2', 'phase3', 'choice', 'dive', 'complete'] as const).map((ph) => (
+                    <button
+                      key={ph}
+                      type="button"
+                      onClick={() => onJumpMission8Phase(ph)}
+                      className="rounded border border-white/15 bg-slate-800 px-1.5 py-1 font-bold text-slate-200 uppercase hover:bg-slate-700"
+                    >
+                      {ph === 'dive' ? 'Spare Dive' : ph}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {onTriggerMission8Counter && (
+              <div className="mt-2 rounded border border-white/10 bg-slate-950/60 p-2 text-[10px]">
+                <div className="mb-1 text-[9px] font-bold tracking-wider text-rose-300 uppercase">
+                  Mid-Fight Counter Phase
+                </div>
+                <div className="flex flex-wrap items-center gap-1">
+                  <select
+                    aria-label="Counter previous boss"
+                    value={m8CounterHero}
+                    onChange={(e) => setM8CounterHero(e.target.value as 'drake' | 'emily' | 'kai' | 'brian')}
+                    className="rounded border border-white/15 bg-slate-900 px-1.5 py-0.5 text-slate-200"
+                  >
+                    <option value="drake">Drake</option>
+                    <option value="emily">Emily</option>
+                    <option value="kai">Kai</option>
+                    <option value="brian">Brian</option>
+                  </select>
+                  <select
+                    aria-label="Counter previous outcome"
+                    value={m8CounterOutcome}
+                    onChange={(e) => setM8CounterOutcome(e.target.value as 'spared' | 'absorbed')}
+                    className="rounded border border-white/15 bg-slate-900 px-1.5 py-0.5 text-slate-200"
+                  >
+                    <option value="spared">Spared</option>
+                    <option value="absorbed">Absorbed</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => onTriggerMission8Counter(m8CounterHero, m8CounterOutcome)}
+                    className="rounded border border-rose-400/60 bg-rose-600/35 px-2 py-0.5 font-bold text-rose-100 hover:bg-rose-600/50"
+                  >
+                    Trigger Counter
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="mt-2 grid grid-cols-2 gap-1.5 text-[10px]">
+              {onToggleThinAir && (
+                <button
+                  type="button"
+                  onClick={onToggleThinAir}
+                  className={`rounded border px-2 py-1 font-bold ${
+                    stratosphereThinAirEnabled
+                      ? 'border-sky-300 bg-sky-600/40 text-sky-50'
+                      : 'border-white/15 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                  }`}
+                >
+                  Thin Air: {stratosphereThinAirEnabled ? 'ON' : 'OFF'}
+                </button>
+              )}
+              {onToggleAirDebug && (
+                <button
+                  type="button"
+                  onClick={onToggleAirDebug}
+                  className={`rounded border px-2 py-1 font-bold ${
+                    stratosphereShowAirDebug
+                      ? 'border-cyan-300 bg-cyan-600/40 text-cyan-50'
+                      : 'border-white/15 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                  }`}
+                >
+                  Air Values: {stratosphereShowAirDebug ? 'ON' : 'OFF'}
+                </button>
+              )}
+              {onToggleLearningDebug && (
+                <button
+                  type="button"
+                  onClick={onToggleLearningDebug}
+                  className={`col-span-2 rounded border px-2 py-1 font-bold ${
+                    mission8ShowLearningDebug
+                      ? 'border-amber-300 bg-amber-600/40 text-amber-50'
+                      : 'border-white/15 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                  }`}
+                >
+                  Mark Learning Counter: {mission8ShowLearningDebug ? 'ON' : 'OFF'}
+                </button>
+              )}
+              {onSetMarkOutcome && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onSetMarkOutcome('spared')}
+                    className="rounded border border-amber-300/60 bg-amber-600/25 px-2 py-1 font-bold text-amber-100 hover:bg-amber-600/45"
+                  >
+                    Set Mark Spared
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSetMarkOutcome('absorbed')}
+                    className="rounded border border-red-400/60 bg-red-700/25 px-2 py-1 font-bold text-red-100 hover:bg-red-700/45"
+                  >
+                    Set Mark Absorbed
+                  </button>
+                </>
+              )}
+            </div>
           </div>
         </div>
       </div>

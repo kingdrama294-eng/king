@@ -28,7 +28,7 @@ export function GameOverOverlay({
       role="dialog"
       aria-modal="true"
       aria-label="Game Over"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#060306]/88 p-4 select-none"
+      className="pointer-events-auto fixed inset-0 z-[70] flex items-center justify-center bg-[#060306]/88 p-4 select-none"
       style={{
         boxShadow: 'inset 0 0 140px rgba(220, 38, 38, 0.35)',
       }}
@@ -53,8 +53,11 @@ export function GameOverOverlay({
         <div className="mt-6 flex flex-col gap-2.5">
           <button
             type="button"
-            onClick={onRestartCheckpoint}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-orange-400/70 bg-gradient-to-r from-orange-600 to-amber-500 px-5 py-3 font-display text-xs font-bold tracking-widest text-white uppercase shadow-[0_0_24px_rgba(255,107,0,0.4)] transition-transform hover:scale-[1.01]"
+            onClick={(e) => {
+              e.stopPropagation();
+              onRestartCheckpoint();
+            }}
+            className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-orange-400/70 bg-gradient-to-r from-orange-600 to-amber-500 px-5 py-3 font-display text-xs font-bold tracking-widest text-white uppercase shadow-[0_0_24px_rgba(255,107,0,0.4)] transition-transform hover:scale-[1.01]"
           >
             <RotateCcw className="h-4 w-4" />
             <span>Restart from Last Checkpoint</span>
@@ -62,8 +65,11 @@ export function GameOverOverlay({
 
           <button
             type="button"
-            onClick={onQuitToTitle}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-white/15 bg-slate-900/90 px-5 py-2.5 font-display text-xs font-bold tracking-widest text-slate-200 uppercase transition-colors hover:border-white/35 hover:text-white"
+            onClick={(e) => {
+              e.stopPropagation();
+              onQuitToTitle();
+            }}
+            className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-white/15 bg-slate-900/90 px-5 py-2.5 font-display text-xs font-bold tracking-widest text-slate-200 uppercase transition-colors hover:border-white/35 hover:text-white"
           >
             <Home className="h-4 w-4 text-slate-400" />
             <span>Quit to Title</span>

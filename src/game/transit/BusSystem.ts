@@ -154,7 +154,7 @@ const BUS_STOP_SPECS: BusStopSpec[] = [
   {
     id: 'stop-harbor',
     name: 'Sapphire Harbor Front',
-    edgeId: 'bay-approach-w',
+    edgeId: 'bay-approach-w-1',
     direction: 1,
     fractionS: 0.16,
     routeTag: 'L2 · Skyport Express',
@@ -251,7 +251,8 @@ const BUS_ROUTES: BusRouteSpec[] = [
       { edgeId: 'skyway-viaduct', direction: -1 },
       { edgeId: 'skyway-ramp-w', direction: -1 },
       { edgeId: 'hwy-sw-coastal-1b', direction: 1 },
-      { edgeId: 'bay-approach-w', direction: 1, stopId: 'stop-harbor' },
+      { edgeId: 'bay-approach-w-1', direction: 1, stopId: 'stop-harbor' },
+      { edgeId: 'bay-approach-w-2', direction: 1 },
       { edgeId: 'bay-causeway-bridge', direction: 1 },
       { edgeId: 'bay-approach-e', direction: 1 },
       { edgeId: 'airport-spine-2', direction: -1 },

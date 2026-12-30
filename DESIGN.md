@@ -981,3 +981,41 @@ Displays live `mode`, `vehicleClass`, `viewMode`, `yaw error (°)`, `effective s
 - **Post-Mission Safe Vault**: Re-entering THE VAULT stays accessible in `postMissionSafe` state (no Discard hostility; Hollow resting beside the warm open pod).
 - **HUD & Dev Menu**: `GameHUD.tsx` adds the Hollow agitation bar, plate state pills, hints/prompts, Hold-`E` meter, `HOLLOW: CALMED` badge, warm amber letterbox memory reveal, Ascent indicator, and Rooftop summary/M8/TBC cards (zero `backdrop-blur-*`). `DevMenuModal.tsx` adds `mission7_part_c` jump, phase buttons (`Chamber`/`Phase 1`/`Phase 2`/`Phase 3`/`Play Touch`/`Play Ascent`/`Jump Rooftop`), `Fill`/`Drain Agitation`, `Toggle rosaCalmed`, `haleConfession` buttons, and hero `S`/`A` toggles.
 - **Save Data Fields Added (`StorySave.ts`)**: `hollowCalmed`, `memoriesExplained`, `vaultMission7Complete`, `vaultPostMissionSafe`, `vaultMission7TimeSec`, `vaultHollowNoteUnlocked`, `vaultGenomeNoteUnlocked`, `halePostVaultFirstVisitShown`, `haleReturnTone`, plus checkpoints `mission7_part_c_chamber`, `mission7_part_c_phase2`, `mission7_part_c_reach`, `mission7_part_c_ascent`, `mission7_part_c_rooftop`.
+
+---
+
+## 24. THE STRATOSPHERE & Mission 8: "GRAVITY"
+
+- **THE STRATOSPHERE (`WorldPlan.ts`, `WorldRegions.ts`, `AtmosphericController.ts`, `PlayerController.ts`)**:
+  - Permanent open-world altitude band (`360–790m`) above storm/cloud decks, registered as `loc-stratosphere` (`y=520m`, requires flight).
+  - Shader + pooled `THREE.Points` starfield (`uStratosphere` uniform): gradual darkening to near-black, bright crisp stars, glowing horizon atmosphere band, faint curved Earth arc, fog thinning, and zero new real-time lights.
+  - **Thin Air Meter**: Drains above `BALANCE.stratosphere.thinAirStartY`, refills on descent; scales flight speed, boost, and Sungaze heat cap. Soft ceiling between `700–790m` applies heavy drag and gentle downward pull without hard teleporting.
+  - **Perf Overlay**: F3 panel reports Stratosphere `memoryMb`, `peakMemoryMb`, `climbsCompleted`, and live altitude.
+- **Mission 8: "GRAVITY" (`Mission8Controller.ts`, `Mission8Content.ts`, `BossReactionsContent.ts`)**:
+  - Replaces Mission 7's rooftop `"TO BE CONTINUED"` on **CAMPUS ANNEX ROOF** in heavy storm sky/rain. Removes Mark's 75% HP floor for this fight only; permanently disables `markSightings` once started (`markSightingsDisabled`).
+  - **Boss (`VANGUARD`)**: Reuses `buildRooftopMarkFigure()` with unhealed cut glow, attack warning ring, Heat Sight outline ring, counter aura, lightning warning/bolt, slam shockwave ring, instanced roof debris/cracks, and instanced storm cloud pillars. Adaptive learning triggers `"He's learning"` after >4 repeated player moves.
+  - **3 Phases**: Phase 1 (Rooftops `100%→66%`, temp roof debris & lightning), Phase 2 (Storm Clouds `66%→33%`, wind shear + mid-fight Counter Phase ~50% HP for `drake`/`emily`/`kai`/`brian`), Phase 3 (Stratosphere Ascent `33%→0%`, Thin Air affects both fighters, Daybreak disabled, Cry quiet/weak hint `"Sound dies quickly in thin air."`).
+  - **The Choice: The Fall (`10%` slow-mo, gold/red split tone)**: Hold `E` (1s) → playable vertical **Freefall Dive** (WASD/mouse steer, Shift boost, instanced debris hazards, distance ring & countdown; miss retries dive only) → catch Mark in Founders Square. Hold `Q` (2s) → Absorb.
+  - **New Powers & Loadout Overflow**: **Titanfall** (spared) / **Meteor** (absorbed, `+20%` flight speed, `+40%` damage, `+1` Ember segment), Mark ally call-in (`"Vanguard, airborne."`), and **Loadout Overflow** modal (`"FIVE POWERS, FOUR SLOTS. Choose which one to leave out."` — never auto-equips a 5th power).
+  - **Ending & THE NEST Aftermath**: `"MISSION 8: GRAVITY - COMPLETE"` (`time`, `parries`, `highestAltitude`, `choice`) → `"ACT III COMPLETE"` → `"DAYS LATER..."` → `"TO BE CONTINUED"`, ticker `"VANGUARD DOWN. SKIES OVER MERIDIAN QUIET."`, KILLA + spared/absorbed broadcasts. In THE NEST: `talk_mark` station, red cape rack, bandage wound stages, day-phase routine, 6 idle / 3 tone / Drake 3am lines (spared), or locked door with dark-red under-door glow (absorbed), plus Hale spared/absorbed lines.
+  - **Dev Menu**: `Mission 8 · GRAVITY & Stratosphere` section with Start Mission 8, Stratosphere (540m), 5-Powers Loadout Screen, phase jumps (`opening`/`phase1`/`phase2`/`phase3`/`choice`/`dive`/`complete`), Counter Phase selector, and toggles for Thin Air, Air Values, Mark Learning Counter, and Set Mark Spared/Absorbed.
+  - **Save Data Fields Added (`StorySave.ts`)**: `mission8Complete`, `mission8Stats`, `markRoomUnlocked`, `markWoundStage`, `markSightingsDisabled`, `loadoutOverflowShown`, plus `mission8_*` checkpoints.
+
+---
+
+## 25. Meridian Bay, Drift Island, Swimming & Patrol Boats (Location Build)
+
+- **No Story Changes**: Permanent location and reusable systems build preparing Mission 8A and 8B. Every tuning value lives in `BALANCE.bay` (`BalanceConfig.ts`).
+- **Drift Island (`DriftIslandBuilder.ts`, `drift_island` / `DRF-16`)**:
+  - Warm timber stilt village and lashed rusted barges (~250×250m) anchored at `(-340, 2.2, 1900)` with 9 solid-collision places, 3 seabed salvage dive sites, 12 instanced background villagers (near-player simulation only), and one-eyed stray dog **Cinder** (idle/wander only).
+  - Wrapped in a layered translucent swirling fog curtain; until `blackoutCompleted` is true, gentle swirling currents push the player back (no invisible wall) and the full map shows Drift Island fogged as `UNEXPLORED` until `driftIslandReached`.
+- **Meridian Bay Streaming (`MeridianBaySystem.ts`, `WaterPlan.ts`)**:
+  - Streams `256×256m` seabed chunks across `BALANCE.bay.bayBounds` (plus **The Barge Graveyard** with distant crane silhouettes when unloaded) with full geometry/material/collider disposal for flat memory across repeated bay trips.
+  - Zero new real-time lights: uses scrolling fake-caustics `CanvasTexture`, additive surface light shafts, animated wave shader (`onBeforeCompile`), instanced kelp/debris/pilings, deep-chunk derelict wreck ribs & anchor chains, visible floating channel buoys at buoy hide clusters, and **KILLA Harbor Patrol Station** (`-268, 0.96, 522`) with rotating searchlight cone.
+- **Swimming, Diving & Breath Meter (`PlayerController.ts`, `PhonixEngine.ts`, `GameHUD.tsx`)**:
+  - `W/A/S/D` move in water, `Space` rises, `C` dives, `Shift` fast stroke (louder, uses more breath). Exits water onto docks/ledges using existing ledge grab & climb. Flight over water remains unchanged.
+  - Breath Meter near crosshair mirrors Thin Air styling; emptying pushes PHONIX gently to the surface with a gasp (**non-fatal / zero damage**). Fire powers, streams, Flame Burst, and fireballs entering water fizzle cleanly with pooled bubbles.
+- **KILLA Patrol Boats (`MeridianBaySystem.ts`)**:
+  - Reusable AI (`patrol → investigate → chase → search`, max 5 boats, simulated only near player) with sweeping surface searchlight cone (ignored underwater), distance-attenuated continuous low-frequency engine hum, loudspeaker/sonar cues, and expanding sonar ping ring (reveals fast movers unless hidden still inside pier shadows, barge hull gaps, buoys, or kelp/debris). Thrown dynamic objects splashing into the bay automatically trigger boat investigation.
+- **Dev Menu**: New `Meridian Bay & Drift Island` section with teleports to every Drift Island place by ID, Barge Graveyard, Harbor Patrol Station, all 3 dive sites, fog gate toggle, water/underwater overlay toggle, spawn patrol boat, boat sight/sonar radius toggle, and infinite breath toggle.
+- **Save Data Fields Added (`StorySave.ts`)**: `blackoutCompleted`, `driftIslandReached`.

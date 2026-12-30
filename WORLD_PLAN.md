@@ -39,7 +39,7 @@
 
 ---
 
-## 3. Reserved Expansion Districts (9)
+## 3. Reserved Expansion Districts (8)
 Shown on the minimap and full map as fogged **UNEXPLORED** plots, with road-graph entry spurs ending at striped **FUTURE EXPANSION** barrier junctions and distant low-poly silhouette landmarks:
 
 | ID | Name | Zone | Placeholder Landmark |
@@ -50,7 +50,6 @@ Shown on the minimap and full map as fogged **UNEXPLORED** plots, with road-grap
 | `res_the_foundry` | The Foundry | `industrial` | Foundry Smokestacks |
 | `res_the_static` | The Static | `nightlife` | Static Neon Arch |
 | `res_the_cinders` | The Cinders | `old_town` | Cinders Watchtower |
-| `res_drift_island` | Drift Island | `waterfront` | Drift Island Beacon |
 | `res_cold_harbor` | Salt Flats & Cold Harbor | `waterfront` | Ouroboros Research Hull |
 | `res_saint_elias` | Saint Elias Medical | `medical` | Saint Elias Tower |
 
@@ -131,3 +130,35 @@ Every new location added to PHONIX must:
 
 
 *Part C population & post-mission note*: Mission 7 Part C populates existing skeleton rooms (`r_hollow_chamber`, `r_ascent_shaft`) and the permanent open-world **`loc-campus-annex-roof`** (`(-68, 32, -166)`) in place with zero changes to coordinates, room IDs, or underground clearances. After `vaultMission7Complete`, THE VAULT stays enterable from the Service Annex in `postMissionSafe` mode (quiet, non-hostile).
+
+---
+
+## 10. THE STRATOSPHERE (Permanent Open-World Altitude Band)
+
+- **Registry Entry**: Registered in `DISCOVERY_LOCATIONS` (`src/game/world/WorldRegions.ts`) as **`loc-stratosphere`** (`y: 520.0`, `requiresSupernatural: 'flight'`).
+- **Altitude Bands (`WORLD_ALTITUDE_BANDS` in `src/game/world/WorldPlan.ts`)**: `surface`, `rooftops`, `storm_layer`, `cloud_deck`, and **`stratosphere` (`360–790m`)**.
+- **Atmosphere & Soft Ceiling**: Near-black sky gradient, pooled `THREE.Points` starfield, glowing horizon band, curved Earth arc, fog thinning, **Thin Air** speed/boost/heat scaling, and a soft drag/pull flight ceiling from `700m` to `790m` (no hard teleport).
+- **Mission 8 Continuity**: Launches from **CAMPUS ANNEX ROOF**, ascends through the storm layer and cloud deck into **THE STRATOSPHERE**, and resolves in **Founders Square** (spared) or on **Campus Annex Roof** (absorbed). All temporary storm debris, lightning, and cloud pillars are removed when Mission 8 ends.
+
+---
+
+## 11. Meridian Bay, Drift Island, Underwater Layer & Water Routes (Permanent Locations)
+
+- **District Promotion**: `res_drift_island` promoted to active district **`drift_island` (`DRF-16`)** centered at `(-340, 2.2, 1900)` (`~250×250m`) in Meridian Bay, wrapped in a permanent swirling fog bank with gentle current pushback until `blackoutCompleted` is true.
+- **Drift Island Places (stable IDs, solid collision, warm lived-in timber/barge silhouette)**:
+  - `drift_tomas_house` (`-340, 2.2, 1900`): kitchen, bunk, windowsill shortwave radio, and cracked mirror framed for camera.
+  - `drift_dive_shed` (`-358, 2.2, 1894`): hand lamps, coiled rope, dive tanks, workbench.
+  - `drift_dock` (`-340, 2.2, 1832`): bare chalk drawing planks, net-mending racks, bobbing moored skiff.
+  - `drift_dees_gym` (`-292, 2.2, 1868`): sparring mat, heavy bag, speed bag, worn boxing gloves.
+  - `drift_pips_roof` (`-378, 6.4, 1918`): elevated roof deck reached via stair ramp with mattress & brass telescope.
+  - `drift_lighthouse` (`-432, 9.2, 1958`): rocky outcrop (`lm-drift-lighthouse`), spiral stair climb, relightable lamp room (`[E]`).
+  - `drift_common_kitchen` (`-322, 2.2, 1918`): sailcloth awning, long timber tables, fire-barrel stove.
+  - `drift_boat_yard` (`-272, 2.2, 1922`): two boats under repair, draped sails, spare timber, and a second bobbing fishing skiff.
+  - `drift_cellar` (`-340, -0.9, 1900`): low under-house cellar blockout with sandbags, pulley beam, and rope rig.
+  - **Connections**: Walkable rope bridges (`di_rope_bridge_w`, `di_rope_bridge_e`) link the central stilt village walkways directly to both outer lashed barges. All 9 places registered in `WorldRegions.ts` (`loc-dive-shed` split cleanly from `loc-tomas-house`).
+  - **Ambient Life**: `12` instanced villagers (simulated near player only) + one-eyed stray dog **Cinder** (`drift_dog_cinder`, idle/wander only).
+  - **Dive Sites**: `dive-site-1` (`-322, -7.8, 1762`), `dive-site-2` (`-478, -9.6, 1882`), `dive-site-3` (`-212, -9.2, 1956`) — sunken junk & empty KILLA crates.
+- **KILLA Harbor Patrol Station (`loc-harbor-patrol-station`)**: Waterfront landmark at `(-268, 0.96, 522)` connected to the RoadGraph via `patrol-srv-jct` (`-268, 1.52, 448`) → `patrol-srv-bay` (`-268, 0.96, 512`), featuring command building, fuel depot tanks, rotating `17.5m` searchlight tower, and seabed-piling boat dock. `bay-approach-w` split into `bay-approach-w-1` / `bay-approach-w-2` (updated in `BusSystem.ts`).
+- **The Barge Graveyard (`loc-barge-graveyard`)**: Anchored derelict barges centered at `(-360, 1180)` (`7` barges, `3` rusting crane landmarks, anchor chains down to seabed, hanging ropes, **passable underwater hide gaps beneath hulls**). Streamed in/out with full collider/geometry/material disposal and lightweight distant crane silhouettes when unloaded.
+- **Underwater Layer (`uw-meridian-bay`, `WaterPlan.ts`)**: `x: -1020..240, z: 540..2240, y: -18..-0.35`, verified non-overlapping with Storm Drains (`z <= 424`), THE VAULT (`z <= 15`), and Skyway West Tunnel (`y = 24..34`). Uses scrolling fake-caustics `CanvasTexture`, surface light shafts, instanced kelp/debris, deep-chunk derelict wreck ribs & anchor chains, visible bobbing channel buoys at hide clusters, Harbor pier pilings grounded into seabed, and `256×256m` chunked streaming with full `.dispose()`.
+- **Water Route Layer (`WATER_ROUTES`)**: `wr-smuggler-channel` (unlit City → Graveyard → Drift Island), `wr-harbor-graveyard`, `wr-island-approach-e`, and `3` KILLA patrol boat loops (`wr-patrol-inner`, `wr-patrol-graveyard`, `wr-patrol-outer-screen`). Validated by `validateWaterAndUnderwaterLayer()` inside `runWorldValidator()`.

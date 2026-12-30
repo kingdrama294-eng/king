@@ -812,6 +812,8 @@ export const PHONIX_ROAD_NODES: RoadNodeDef[] = [
 
   // 8. Sapphire Coastal Highway & Bay Causeway Bridge
   { id: 'coast-jct', name: 'Sapphire Harbor Junction', x: -395, y: 0.96, z: 446, kind: 'intersection', hasCrosswalks: true },
+  { id: 'patrol-srv-jct', name: 'Harbor Patrol Road Jct', x: -268, y: 1.52, z: 448, kind: 'intersection' },
+  { id: 'patrol-srv-bay', name: 'KILLA Harbor Patrol Station', x: -268, y: 0.96, z: 512, kind: 'cul_de_sac', culDeSacRadius: 8.5 },
   { id: 'coast-pier', name: 'Sapphire Coastal Mid', x: -580, y: 0.96, z: 446, kind: 'intersection', hasCrosswalks: true },
   { id: 'coast-west', name: 'Lighthouse Headland Rd', x: -720, y: 0.96, z: 446, kind: 'intersection' },
   { id: 'bay-bridge-w', x: -178, y: 2.35, z: 448, kind: 'bridge_end' },
@@ -1054,14 +1056,30 @@ export const PHONIX_ROAD_EDGES: RoadEdgeDef[] = [
 
   // Sapphire Bay Causeway Bridge & Airport Coastal Link
   {
-    id: 'bay-approach-w',
+    id: 'bay-approach-w-1',
     name: 'Sapphire Bay Approach W',
     regionId: 'coastal',
     fromNodeId: 'coast-jct',
+    toNodeId: 'patrol-srv-jct',
+    roadType: 'avenue',
+    lanesPerDir: 2,
+  },
+  {
+    id: 'bay-approach-w-2',
+    name: 'Sapphire Bay Approach E',
+    regionId: 'coastal',
+    fromNodeId: 'patrol-srv-jct',
     toNodeId: 'bay-bridge-w',
     roadType: 'avenue',
     lanesPerDir: 2,
-    controlPoints: [{ x: -285, y: 1.4, z: 448 }],
+  },
+  {
+    id: 'patrol-srv-road',
+    name: 'KILLA Harbor Patrol Service Road',
+    regionId: 'coastal',
+    fromNodeId: 'patrol-srv-jct',
+    toNodeId: 'patrol-srv-bay',
+    roadType: 'street',
   },
   {
     id: 'bay-causeway-bridge',

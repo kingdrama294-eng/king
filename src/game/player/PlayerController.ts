@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SoundEffects } from '../audio/SoundEffects';
+import { BALANCE } from '../config/BalanceConfig';
 import { CollisionWorld } from '../physics/CollisionWorld';
 import { ActiveRideProvider } from '../transit/TransitTypes';
 import { InputState, MovementState } from '../types';
@@ -111,6 +112,42 @@ export class PlayerController {
   private externalWindX = 0;
   private externalWindZ = 0;
   public externalMoveSpeedMult = 1.0;
+
+  // Meridian Bay permanent swimming & diving state
+  private inWaterContext = false;
+  private waterSurfaceY = -0.35;
+  private waterSeabedY = -8.0;
+  private breathPushUpActive = false;
+
+  public setWaterContext(inWater: boolean, surfaceY: number, seabedY: number): void {
+    this.inWaterContext = inWater;
+    this.waterSurfaceY = surfaceY;
+    this.waterSeabedY = seabedY;
+    if (!inWater) {
+      this.breathPushUpActive = false;
+    }
+  }
+
+  public setBreathEmptyPushUp(active: boolean): void {
+    this.breathPushUpActive = active;
+  }
+
+  public isInWater(): boolean {
+    return this.inWaterContext && !this.flightState.isFlying;
+  }
+
+  public isSubmerged(): boolean {
+    return (
+      this.inWaterContext &&
+      !this.flightState.isFlying &&
+      this.position.y < this.waterSurfaceY + BALANCE.bay.swimming.submergeThresholdY
+    );
+  }
+
+  public isSwimmingFast(): boolean {
+    const sprintHeld = this.input.sprint || this.touchStickSprint || this.touchSprintToggle;
+    return this.isInWater() && sprintHeld && this.moveInputMagnitude > 0.1;
+  }
 
   public setExternalWind(windX: number, windZ: number): void {
     this.externalWindX = windX;
@@ -664,6 +701,11 @@ export class PlayerController {
     if (this.flightState.isFlying) {
       this.dashTimer = 0;
       this.updateFlightPhysics(dt, hasMoveInput, moveZ, moveX, cameraPitch);
+    } else if (this.inWaterContext) {
+      this.dashTimer = 0;
+      this.flightBankRoll = THREE.MathUtils.damp(this.flightBankRoll, 0, 8, dt);
+      this.flightPitchSlope = THREE.MathUtils.damp(this.flightPitchSlope, 0, 8, dt);
+      this.updateSwimPhysics(dt, hasMoveInput);
     } else {
       this.flightBankRoll = THREE.MathUtils.damp(this.flightBankRoll, 0, 10, dt);
       this.flightPitchSlope = THREE.MathUtils.damp(this.flightPitchSlope, 0, 10, dt);
@@ -987,6 +1029,101 @@ export class PlayerController {
         this.isLedgeGrabbing = true;
         this.ledgeTopY = wallTop;
         this.position.y = wallTop - 1.5;
+        this.velocity.set(0, 0, 0);
+        this.sound?.playLedgeGrab();
+      }
+    }
+  }
+
+  private updateSwimPhysics(dt: number, hasMoveInput: boolean): void {
+    const sw = BALANCE.bay.swimming;
+    const sprintHeld = this.input.sprint || this.touchStickSprint || this.touchSprintToggle;
+    const jumpHeld = this.input.jump || this.touchJump;
+    const descendHeld = this.input.descend || this.touchDescend;
+    const maxSurfaceY = this.waterSurfaceY + sw.surfaceOffset;
+
+    if (this.ledgeGrabCooldown > 0) this.ledgeGrabCooldown = Math.max(0, this.ledgeGrabCooldown - dt);
+
+    // Ledge grab hold onto docks / pilings / barges while climbing out of water
+    if (this.isLedgeGrabbing) {
+      this.velocity.set(0, 0, 0);
+      if (jumpHeld) {
+        this.position.y = this.ledgeTopY + 0.15;
+        this.position.x += Math.sin(this.facingYaw) * 0.65;
+        this.position.z += Math.cos(this.facingYaw) * 0.65;
+        this.isLedgeGrabbing = false;
+        this.inWaterContext = false;
+        this.ledgeGrabCooldown = 0.65;
+      }
+      return;
+    }
+
+    const speed = (sprintHeld && hasMoveInput ? sw.fastSwimSpeed : sw.swimSpeed) * this.externalMoveSpeedMult;
+    const blend = 1 - Math.exp(-(hasMoveInput ? sw.accel : sw.drag) * dt);
+    const targetVx = (hasMoveInput ? _wishDir.x * speed : 0) + this.externalWindX * 0.55;
+    const targetVz = (hasMoveInput ? _wishDir.z * speed : 0) + this.externalWindZ * 0.55;
+    this.velocity.x = THREE.MathUtils.lerp(this.velocity.x, targetVx, blend);
+    this.velocity.z = THREE.MathUtils.lerp(this.velocity.z, targetVz, blend);
+
+    // Vertical control: Space rises, C dives, empty breath pushes gently to surface (non-fatal)
+    const verticalInput = Number(jumpHeld) - Number(descendHeld);
+    let targetVy = verticalInput * sw.verticalSpeed;
+    if (this.breathPushUpActive) {
+      targetVy = sw.surfacePushSpeed;
+    } else if (verticalInput === 0) {
+      targetVy = this.position.y < maxSurfaceY ? (maxSurfaceY - this.position.y) * 0.45 : -0.6;
+    }
+    this.velocity.y = THREE.MathUtils.lerp(this.velocity.y, targetVy, 1 - Math.exp(-6.5 * dt));
+
+    this.position.x = THREE.MathUtils.clamp(
+      this.position.x + this.velocity.x * dt,
+      this.worldBounds.minX + 1.0,
+      this.worldBounds.maxX - 1.0,
+    );
+    this.position.y += this.velocity.y * dt;
+    this.position.z = THREE.MathUtils.clamp(
+      this.position.z + this.velocity.z * dt,
+      this.worldBounds.minZ + 1.0,
+      this.worldBounds.maxZ - 1.0,
+    );
+
+    const res = this.collisionWorld.resolveCharacter(
+      this.position,
+      this.velocity,
+      PLAYER_RADIUS,
+      PLAYER_HEIGHT,
+      0.32,
+      false,
+      false,
+    );
+
+    // Clamp cleanly between seabed floor and water surface bob
+    const minY = this.waterSeabedY + 0.1;
+    if (this.position.y < minY) {
+      this.position.y = minY;
+      if (this.velocity.y < 0) this.velocity.y = 0;
+    }
+    if (this.position.y > maxSurfaceY && !jumpHeld) {
+      this.position.y = maxSurfaceY;
+      if (this.velocity.y > 0) this.velocity.y = 0;
+    } else if (this.position.y > this.waterSurfaceY + 0.25) {
+      this.position.y = this.waterSurfaceY + 0.25;
+      if (this.velocity.y > 0) this.velocity.y = 0;
+    }
+
+    this.currentGroundY = res.groundY;
+    this.isGrounded = false;
+    this.stamina = Math.min(this.maxStamina, this.stamina + 14 * dt);
+
+    // Reuse existing ledge grab to exit water onto docks, piers, barges & rock ledges
+    if (this.ledgeGrabCooldown <= 0 && (hasMoveInput || jumpHeld) && this.position.y >= maxSurfaceY - 0.9) {
+      const probeX = this.position.x + Math.sin(this.facingYaw) * 0.95;
+      const probeZ = this.position.z + Math.cos(this.facingYaw) * 0.95;
+      const ledgeY = this.collisionWorld.findGroundHeight(probeX, probeZ, 0.3, this.waterSurfaceY + 2.8);
+      if (ledgeY > this.waterSurfaceY + 0.35 && ledgeY < this.waterSurfaceY + 2.8) {
+        this.isLedgeGrabbing = true;
+        this.ledgeTopY = ledgeY;
+        this.position.y = ledgeY - 1.35;
         this.velocity.set(0, 0, 0);
         this.sound?.playLedgeGrab();
       }

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { BALANCE } from '../config/BalanceConfig';
 import {
+  BossBarTelemetry,
   BossOrderEntry,
   DialogueChoiceState,
   DialogueLineState,
@@ -63,10 +64,10 @@ export class Mission8Controller {
   private markCounterAura: THREE.Mesh | null = null;
   private markPosition = new THREE.Vector3();
   private markVelocity = new THREE.Vector3();
-  private markHp = BALANCE.mission8.markBaseHp;
-  private markMaxHp = BALANCE.mission8.markBaseHp;
+  private markHp: number = BALANCE.mission8.markBaseHp;
+  private markMaxHp: number = BALANCE.mission8.markBaseHp;
   private markFacingYaw = 0;
-  private markAir = BALANCE.stratosphere.maxAir;
+  private markAir: number = BALANCE.stratosphere.maxAir;
   private markRecoveringAir = false;
   private markStaggerTimer = 0;
   private markAttackTimer = 1.6;
@@ -1163,24 +1164,21 @@ export class Mission8Controller {
     }
   }
 
-  public getBossBarState() {
+  public getBossBarState(): BossBarTelemetry | null {
     if (!this.active || (this.phase !== 'phase1' && this.phase !== 'phase2' && this.phase !== 'phase3')) {
       return null;
     }
+    const phaseName =
+      this.phase === 'phase1'
+        ? 'ROOFTOPS'
+        : this.phase === 'phase2'
+          ? 'STORM CLOUDS'
+          : 'STRATOSPHERE';
     return {
-      bossId: 'mark' as HeroId,
-      name: MISSION_8_BOSS_LABEL,
-      subtitle:
-        this.phase === 'phase1'
-          ? 'ROOFTOPS'
-          : this.phase === 'phase2'
-            ? 'STORM CLOUDS'
-            : 'STRATOSPHERE',
-      hp: Math.round(this.markHp),
-      maxHp: this.markMaxHp,
-      staggered: this.markStaggerTimer > 0,
-      colorHex: '#38bdf8',
-      phaseLabel: this.counterActive ? 'COUNTER' : this.phase.toUpperCase(),
+      label: MISSION_8_BOSS_LABEL,
+      health: Math.round(this.markHp),
+      maxHealth: Math.round(this.markMaxHp),
+      phaseText: this.counterActive ? `COUNTER · ${phaseName}` : phaseName,
     };
   }
 
